@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { api, type CardSummary, type SeriesGroup, type SetBrief, type SetDetail } from "../api";
+import { api, cached, type CardSummary, type SeriesGroup, type SetBrief, type SetDetail } from "../api";
 import { date, plural, price } from "../format";
 import { go } from "../nav";
 import { CardGrid, Header, Icon, SetLogo, SortBar, type SortOption, Spinner, sortBy } from "../ui";
@@ -57,7 +57,7 @@ function SetRow({ s, lang }: { s: SetBrief; lang: string }) {
 
 function SetList() {
   const [lang, setLang] = useState(listView.lang);
-  const [data, setData] = useState<SeriesGroup[] | null>(null);
+  const [data, setData] = useState<SeriesGroup[] | null>(() => cached.sets(listView.lang)?.series ?? null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [onlyMine, setOnlyMine] = useState(listView.onlyMine);
@@ -65,7 +65,7 @@ function SetList() {
   const [desc, setDesc] = useState(listView.desc);
 
   useEffect(() => {
-    setData(null);
+    setData(cached.sets(lang)?.series ?? null);
     setError(null);
     api.sets(lang).then((r) => setData(r.series)).catch((e) => setError((e as Error).message));
   }, [lang]);
@@ -117,7 +117,7 @@ function SetList() {
 }
 
 function SetView({ lang, id }: { lang: string; id: string }) {
-  const [data, setData] = useState<SetDetail | null>(null);
+  const [data, setData] = useState<SetDetail | null>(() => cached.set(lang, id) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState(setView.filter);
   const [sort, setSort] = useState(setView.sort);
@@ -125,7 +125,7 @@ function SetView({ lang, id }: { lang: string; id: string }) {
   const [q, setQ] = useState("");
 
   useEffect(() => {
-    setData(null);
+    setData(cached.set(lang, id) ?? null);
     api.set(lang, id).then(setData).catch((e) => setError((e as Error).message));
   }, [lang, id]);
   useEffect(() => { Object.assign(setView, { filter, sort, desc }); }, [filter, sort, desc]);

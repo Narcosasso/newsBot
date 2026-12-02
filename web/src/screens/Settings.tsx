@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, forgetAll, session } from "../api";
 import { Icon } from "../ui";
 import { shareInvite } from "./Friends";
 
@@ -97,6 +97,8 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
 
   const logout = async () => {
     await api.logout().catch(() => {});
+    forgetAll();
+    session.known = false;
     location.reload();
   };
 

@@ -68,7 +68,8 @@ class ImageResolver:
         async with self._sem:
             try:
                 resp = await self._http.head(f"{base}/small")
-                etag = resp.headers.get("etag", "")
+                # Con la compressione Scrydex risponde con un ETag "debole" (W/"…") e senza dimensione.
+                etag = resp.headers.get("etag", "").removeprefix("W/")
                 size = int(resp.headers.get("content-length") or 0)
                 ok = resp.status_code == 200 and not etag.startswith(PLACEHOLDER_ETAG) and size not in PLACEHOLDER_SIZES
             except Exception as exc:  # rete: non lo ricordiamo, si riproverà

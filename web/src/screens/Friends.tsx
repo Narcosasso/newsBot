@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { api, type CollectionItem, type Friend, type FriendItem, type Trade, type TradeCard } from "../api";
+import { api, cached, type CollectionItem, type Friend, type FriendItem, type Trade, type TradeCard } from "../api";
 import { date, LANG_CHIPS, plural, price } from "../format";
 import { go, openCard } from "../nav";
 import { CardImage, Header, Icon, Spinner } from "../ui";
@@ -32,8 +32,8 @@ export function FriendsScreen({ route }: { route: string[] }) {
 }
 
 function FriendsHome() {
-  const [friends, setFriends] = useState<Friend[] | null>(null);
-  const [trades, setTrades] = useState<Trade[]>([]);
+  const [friends, setFriends] = useState<Friend[] | null>(() => cached.friends()?.friends ?? null);
+  const [trades, setTrades] = useState<Trade[]>(() => cached.trades()?.trades ?? []);
   const [open, setOpen] = useState<Trade | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -130,9 +130,9 @@ function TradeRow({ t, onOpen }: { t: Trade; onOpen: () => void }) {
 type Pick = { item: CollectionItem; qty: number };
 
 function FriendView({ id }: { id: number }) {
-  const [friend, setFriend] = useState<Friend | null>(null);
+  const [friend, setFriend] = useState<Friend | null>(() => cached.friends()?.friends.find((f) => f.id === id) ?? null);
   const [tab, setTab] = useState<string>("matches");
-  const [matches, setMatches] = useState<{ they_have: CollectionItem[]; you_have: CollectionItem[] } | null>(null);
+  const [matches, setMatches] = useState<{ they_have: CollectionItem[]; you_have: CollectionItem[] } | null>(() => cached.matches(id) ?? null);
   const [col, setCol] = useState<{ name: string; show_values: boolean; value?: number; items: FriendItem[] } | null>(null);
   const [picking, setPicking] = useState(false);
   const [take, setTake] = useState<Record<number, Pick>>({});

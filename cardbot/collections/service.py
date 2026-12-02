@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from cardbot import images
 from cardbot.catalog.base import Catalog
 from cardbot.collections.checklist import ChecklistPlan
 from cardbot.collections.importer import ImportPlan
@@ -173,7 +174,8 @@ async def _refresh(sessions: sessionmaker[Session], catalog: Catalog, item_ids: 
             item.id_product = int(cm["idProduct"]) if cm.get("idProduct") else None
             item.unit_price = market_price(cm, item.variant, item.shared_product)
             item.price_updated_at = parse_datetime(cm.get("updated")) or utcnow()
-            item.image = image_url(image) or item.image
+            # Una foto di riserva che ora risulta il retro della carta (salvata prima del controllo) si toglie.
+            item.image = image_url(image) or (None if images.is_scrydex(item.image) else item.image)
             item.rarity = card.get("rarity")
             item.dex_ids = ",".join(str(n) for n in card.get("dexId") or [])
             s = card.get("set") or {}
@@ -357,3 +359,26 @@ def apply_checklist(session: Session, user: User, plan: ChecklistPlan, collectio
     record_value(session, collection.id)
     session.commit()
     return report
+
+
+async def repair_scrydex_images(sessions: sessionmaker[Session]) -> int:
+    """Toglie le foto di riserva (Scrydex) che sono in realtà il retro della carta: al loro posto l'app mostra il
+    riquadro "immagine non disponibile". Una richiesta HEAD per foto diversa."""
+    with sessions() as session:
+        rows = [(i.id, i.image) for i in session.query(CollectionItem).filter(CollectionItem.image.isnot(None))
+                if images.is_scrydex(i.image)]
+    bases = {img.rsplit("/", 1)[0] for _, img in rows}
+    bad: set[str] = set()
+    for base in bases:
+        if not await images.resolver.exists(base):
+            bad.add(base)
+    if not bad:
+        return 0
+    with sessions() as session:
+        fixed = 0
+        for item_id, img in rows:
+            if img.rsplit("/", 1)[0] in bad:
+                session.get(CollectionItem, item_id).image = None
+                fixed += 1
+        session.commit()
+    return fixed

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { api, type TrackingInfo } from "../api";
+import { api, cached, type TrackingInfo } from "../api";
 import { LANG_CHIPS, price } from "../format";
 import { openCard } from "../nav";
 import { CardImage, Icon, Spinner } from "../ui";
@@ -8,7 +8,7 @@ const flagOf = (code: string) => LANG_CHIPS.find((l) => l.code === code)?.flag ?
 
 /** Carte seguite (avvisi di prezzo), condivise con il bot WhatsApp. */
 export function TrackedList() {
-  const [rows, setRows] = useState<TrackingInfo[] | null>(null);
+  const [rows, setRows] = useState<TrackingInfo[] | null>(() => cached.tracking()?.trackings ?? null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {

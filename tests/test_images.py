@@ -3,6 +3,7 @@
 import httpx
 import respx
 
+from tests.test_app_api import make_client  # noqa: F401 (fixture)
 from cardbot.images import BASE, ImageResolver, card_base, logo_url, scrydex_set, sized
 
 
@@ -35,3 +36,37 @@ async def test_placeholder_card_back_is_rejected_and_results_cached():
     rows = [{"id": "30th-154", "catalog_lang": "en", "image": None}, {"id": "x-1", "catalog_lang": "en", "image": "ok"}]
     await r.fill(rows)
     assert rows[0]["image"] == f"{BASE}/me55-154/small" and rows[1]["image"] == "ok"
+
+
+@respx.mock
+async def test_weak_etag_from_compressed_response_is_still_a_card_back():
+    # Con Accept-Encoding gzip Scrydex risponde W/"…" e senza content-length: prima passava come foto valida.
+    respx.head(f"{BASE}/me55c-1/small").mock(
+        return_value=httpx.Response(200, headers={"etag": 'W/"cfl2loWl84E8tUjrC-Q-I0D0JhhkQBL-eTZ7"'}))
+    assert await ImageResolver(httpx.AsyncClient()).card("30th-c-001", "en") is None
+
+
+@respx.mock
+async def test_repair_removes_saved_card_backs(make_client, monkeypatch):
+    from cardbot import images
+    from cardbot.collections.service import get_or_create_collection, repair_scrydex_images, upsert_item
+    from cardbot.db import CollectionItem, User
+    from tests.test_app_api import logged
+
+    _, sessions = logged(make_client)
+    respx.head(f"{BASE}/me55c-1/small").mock(
+        return_value=httpx.Response(200, headers={"etag": 'W/"cfl2loWl84E8tUjrC-Q-I0D0Jhhk"'}))
+    respx.head(f"{BASE}/me55-154/small").mock(
+        return_value=httpx.Response(200, headers={"etag": 'W/"cfvEovL2fr_23"'}))
+    monkeypatch.setattr(images, "resolver", ImageResolver(httpx.AsyncClient()))
+    with sessions() as s:
+        col = get_or_create_collection(s, s.query(User).first(), "Test")
+        for card, img in (("30th-c-001", f"{BASE}/me55c-1/small"), ("30th-154", f"{BASE}/me55-154/small"),
+                          ("sv03.5-006", "https://assets.tcgdex.net/en/sv/sv03.5/006/low.webp")):
+            upsert_item(s, col, card_id=card, catalog_lang="en", variant="holo", lang="it", quantity=1, name=card,
+                        image=img)
+        s.commit()
+    assert await repair_scrydex_images(sessions) == 1
+    with sessions() as s:
+        got = {i.card_id: i.image for i in s.query(CollectionItem).all()}
+    assert got["30th-c-001"] is None and got["30th-154"].endswith("me55-154/small") and got["sv03.5-006"]

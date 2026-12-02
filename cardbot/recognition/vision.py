@@ -7,7 +7,6 @@ import json
 import logging
 from typing import Literal
 
-import anthropic
 from pydantic import BaseModel, Field, ValidationError
 
 log = logging.getLogger(__name__)
@@ -88,12 +87,18 @@ class CardVision:
     enabled = True
 
     def __init__(self, api_key: str, model: str = "claude-opus-5-5", effort: str = "medium",
-                 client: anthropic.AsyncAnthropic | None = None) -> None:
-        self._client = client or anthropic.AsyncAnthropic(api_key=api_key or None)
+                 client: "anthropic.AsyncAnthropic | None" = None) -> None:
+        # Il client (e la libreria, lenta da importare) si crea alla prima foto: l'app parte più in fretta.
+        self._api_key = api_key
+        self._client = client
         self._model = model
         self._effort = effort
 
     async def read_card(self, image: bytes, media_type: str = "image/jpeg") -> VisionResult:
+        import anthropic
+
+        if self._client is None:
+            self._client = anthropic.AsyncAnthropic(api_key=self._api_key or None)
         data = base64.standard_b64encode(image).decode("ascii")
         try:
             response = await self._client.beta.messages.create(

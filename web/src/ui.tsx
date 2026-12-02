@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { openCard } from "./nav";
 import type { CardSummary } from "./api";
 import { CATALOG_BADGE } from "./format";
@@ -58,8 +58,13 @@ export function Spinner({ label }: { label?: string }) {
 
 export function CardImage({ src, alt, class: cls = "" }: { src: string | null; alt: string; class?: string }) {
   const [broken, setBroken] = useState(false);
+  // "ready": già sul telefono (nessun effetto); "loaded": appena arrivata (dissolvenza); "loading": riquadro che pulsa.
+  const [state, setState] = useState<"loading" | "loaded" | "ready">("loading");
+  useEffect(() => { setBroken(false); setState("loading"); }, [src]);
   return src && !broken ? (
-    <img class={`card-img ${cls}`} src={src} alt={alt} loading="lazy" decoding="async" onError={() => setBroken(true)} />
+    <img class={`card-img ${state} ${cls}`} src={src} alt={alt} loading="lazy" decoding="async"
+      ref={(el) => { if (el?.complete && el.naturalWidth && state === "loading") setState("ready"); }}
+      onLoad={() => setState((s) => (s === "loading" ? "loaded" : s))} onError={() => setBroken(true)} />
   ) : (
     <div class={`card-img placeholder ${cls}`}>
       <span class="ph-mark"><Icon name="dex" size={26} /></span>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, type ChecklistResult, type CollectionDetail, type CollectionItem, type CollectionSummary, type ImportReport } from "../api";
+import { api, cached, type ChecklistResult, type CollectionDetail, type CollectionItem, type CollectionSummary, type ImportReport } from "../api";
 import { CATALOG_BADGE, date, LANG_CHIPS, pct, plural, price, trendClass } from "../format";
 import { openCard } from "../nav";
 import { CardImage, Header, Icon, SortBar, type SortOption, Spinner, sortBy } from "../ui";
@@ -22,11 +22,14 @@ const view = { sort: "value", desc: true, lang: "all", dupes: false };
 const FOLLOWED = -1; // "collezione" speciale: le carte seguite
 
 // Si ricorda la collezione aperta tornando da una carta.
-let lastSelected: number | null = null;
+// Si ricorda anche riaprendo l'app (così la collezione compare subito dalla copia salvata).
+let lastSelected: number | null = (() => {
+  try { const v = Number(localStorage.getItem("pv:collection")); return Number.isFinite(v) && v !== 0 ? v : null; } catch { return null; }
+})();
 
 export function CollectionScreen() {
-  const [list, setList] = useState<CollectionSummary[] | null>(null);
-  const [selected, setSelected] = useState<number | null>(lastSelected);
+  const [list, setList] = useState<CollectionSummary[] | null>(() => cached.collections()?.collections ?? null);
+  const [selected, setSelected] = useState<number | null>(() => lastSelected ?? cached.collections()?.collections[0]?.id ?? null);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [importing, setImporting] = useState(false);
@@ -46,7 +49,10 @@ export function CollectionScreen() {
     }).catch((e) => setError((e as Error).message));
 
   useEffect(() => { loadList(); }, []);
-  useEffect(() => { lastSelected = selected; }, [selected]);
+  useEffect(() => {
+    lastSelected = selected;
+    try { if (selected !== null) localStorage.setItem("pv:collection", String(selected)); } catch { /* niente */ }
+  }, [selected]);
 
   const onFile = async (e: Event) => {
     const input = e.target as HTMLInputElement;
@@ -129,7 +135,7 @@ export function CollectionScreen() {
 }
 
 function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }) {
-  const [data, setData] = useState<CollectionDetail | null>(null);
+  const [data, setData] = useState<CollectionDetail | null>(() => cached.collection(id) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [sort, setSort] = useState(view.sort);
   const [desc, setDesc] = useState(view.desc);
@@ -164,7 +170,7 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
     return sortBy(rows, keys[sort] ?? keys.value, desc);
   }, [data, sort, desc, lang, q, onlyReview, dupes]);
 
-  if (error) return <p class="error pad">{error}</p>;
+  if (error && !data) return <p class="error pad">{error}</p>;
   if (!data) return <Spinner />;
 
   const langs = [...new Set(data.items.map((i) => i.lang))];

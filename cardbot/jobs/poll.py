@@ -22,7 +22,9 @@ from cardbot.alerts.outbox import EvaluationReport, SendReport, Sender, evaluate
 from cardbot.alerts.sources import CardmarketPriceGuide, PriceData, TCGdexPrices
 from cardbot.alerts.tracking import PSA10
 from cardbot.analysis.market import CardmarketProductList, compute_set_stats, refresh_products
-from cardbot.collections.service import ROME, today, update_from_price_guide, wishlist_alerts
+from cardbot.collections.service import (
+    ROME, repair_scrydex_images, today, update_from_price_guide, wishlist_alerts,
+)
 from cardbot.db import CollectionItem, JobState, Tracking, TrackingTarget
 
 log = logging.getLogger("cardbot.poll")
@@ -186,6 +188,13 @@ def main(argv: list[str] | None = None) -> int:
         push=PushSender(sessions, s.vapid_subject, s.vapid_public_key, s.vapid_private_key),
     ))
     print(report.summary())
+    if not args.dry_run:
+        try:
+            fixed = asyncio.run(repair_scrydex_images(sessions))
+            if fixed:
+                print(f"Foto di riserva non valide tolte: {fixed}")
+        except Exception as exc:  # non deve far fallire il job dei prezzi
+            log.warning("Controllo delle foto non riuscito: %s", exc)
     return 1 if report.sending and report.sending.failed else 0
 
 

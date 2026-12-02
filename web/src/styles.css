@@ -441,3 +441,34 @@ h3.sub { margin: 6px 0 0; font-size: 15px; }
 .privacy-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 button.owned-row { width: 100%; text-align: left; }
 .input.list-area { min-height: 180px; font-size: 15px; }
+
+/* --- fluidità ------------------------------------------------------------------------------------------------- */
+/* Risposta al tocco: i pulsanti si "premono" subito, senza aspettare il server. */
+button { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.tile, .btn, .chip, .tab, .round, .list-row, .owned-row {
+  transition: transform 0.12s ease, opacity 0.12s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.tile:active, .list-row:active, .owned-row:active { transform: scale(0.97); opacity: 0.85; }
+.btn:active, .chip:active, .round:active { transform: scale(0.95); }
+.tab:active { transform: scale(0.9); }
+button:disabled { transform: none; }
+
+/* Foto: riquadro che "respira" mentre carica, poi la carta compare con una dissolvenza. */
+img.card-img.loading { animation: breathe 1.2s ease-in-out infinite alternate; }
+img.card-img.loaded { animation: fade-in 0.25s ease; }
+@keyframes breathe { from { background: var(--surface-2); } to { background: var(--surface); } }
+
+/* Griglie lunghe (set, collezione): il telefono disegna solo le carte vicine allo schermo. */
+.grid > .tile { content-visibility: auto; contain-intrinsic-size: auto 230px; }
+
+/* Finestre e schede: entrano scorrendo invece di comparire di colpo. */
+.modal { animation: fade-in 0.18s ease; }
+.modal-card { animation: slide-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.sheet { animation: slide-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.screen > * { animation: fade-in 0.16s ease; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slide-up { from { transform: translateY(40px); opacity: 0.6; } to { transform: none; opacity: 1; } }
+@keyframes slide-in { from { transform: translateX(24px); opacity: 0.4; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { api, type Analysis, type CardDetail, type CollectionSummary, type Graded, type OwnedItem, type PriceGroup,
+import { api, cached, type Analysis, type CardDetail, type CollectionSummary, type Graded, type OwnedItem, type PriceGroup,
   type TrackingInfo } from "../api";
 import { CATALOG_BADGE, date, LANG_CHIPS, pct, plural, price, rarity, STAGE_IT, trendClass, TYPE_IT } from "../format";
 import { CardImage, Icon, Spinner } from "../ui";
@@ -7,14 +7,14 @@ import { PriceChart } from "../chart";
 import { searchFor } from "./Search";
 
 export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: string; onClose: () => void }) {
-  const [detail, setDetail] = useState<CardDetail | null>(null);
+  const [detail, setDetail] = useState<CardDetail | null>(() => cached.card(lang, id) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [vIdx, setVIdx] = useState(0);
   const [graded, setGraded] = useState<Graded | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
-    setDetail(null);
+    setDetail(cached.card(lang, id) ?? null);
     setError(null);
     setGraded(null);
     setVIdx(0);

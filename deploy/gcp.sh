@@ -115,9 +115,10 @@ cmd_deploy() {
 
   # Webhook: pubblico (Meta deve raggiungerlo; ogni richiesta è verificata con la firma X-Hub-Signature-256).
   # CPU sempre allocata: la foto si elabora dopo aver risposto 200 a Meta. Scala a zero quando non lo usi.
+  # --cpu-boost: più CPU durante l'avvio, così l'app si apre prima dopo una pausa.
   gc run deploy "$SERVICE" --source . --region "$REGION" \
     --service-account "$RUNTIME_SA" --allow-unauthenticated \
-    --no-cpu-throttling --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --timeout 120 \
+    --no-cpu-throttling --cpu-boost --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --timeout 120 \
     --env-vars-file "$envfile" --set-secrets "$secrets_flag"
 
   # Il job usa la stessa immagine appena costruita.

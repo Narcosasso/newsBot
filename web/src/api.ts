@@ -234,9 +234,65 @@ export type ScanResult = {
   read?: { name: string | null; set_code: string | null; number: string | null };
 };
 
+// --- copia locale delle risposte -------------------------------------------------------------------------------
+// Ogni lettura (GET) riuscita resta in memoria e sul telefono: aprendo l'app o cambiando scheda si mostra subito
+// l'ultima versione e intanto si aggiorna dal server. Le scritture svuotano solo la memoria degli elenchi toccati
+// alla prossima lettura (che arriva subito dopo).
+const STORE = "pv:cache:";
+const MAX_SAVED = 60;
+const memo = new Map<string, unknown>();
+let order: string[] = [];
+try { order = JSON.parse(localStorage.getItem(STORE + "#order") || "[]"); } catch { order = []; }
+
+const SKIP = /^\/api\/(search|scan|login|logout|push|invites)/;
+
+function remember(path: string, data: unknown) {
+  memo.set(path, data);
+  if (SKIP.test(path)) return;
+  order = [path, ...order.filter((p) => p !== path)];
+  try {
+    for (const old of order.splice(MAX_SAVED)) localStorage.removeItem(STORE + old);
+    localStorage.setItem(STORE + path, JSON.stringify(data));
+    localStorage.setItem(STORE + "#order", JSON.stringify(order));
+  } catch {
+    forgetAll(false);  // spazio pieno: si ricomincia, resta solo la memoria
+  }
+}
+
+function recall<T>(path: string): T | undefined {
+  if (memo.has(path)) return memo.get(path) as T;
+  try {
+    const raw = localStorage.getItem(STORE + path);
+    if (raw) {
+      const data = JSON.parse(raw) as T;
+      memo.set(path, data);
+      return data;
+    }
+  } catch { /* copia illeggibile: si ignora */ }
+  return undefined;
+}
+
+/** Cancella le copie salvate (cambio utente, uscita). */
+export function forgetAll(clearMemory = true) {
+  if (clearMemory) memo.clear();
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(STORE)) localStorage.removeItem(k);
+  } catch { /* niente */ }
+  order = [];
+}
+
+/** C'è una sessione aperta su questo telefono? (per aprire l'app senza aspettare il server) */
+export const session = {
+  get known() { try { return localStorage.getItem("pv:session") === "1"; } catch { return false; } },
+  set known(v: boolean) { try { if (v) localStorage.setItem("pv:session", "1"); else localStorage.removeItem("pv:session"); } catch { /* niente */ } },
+};
+
 async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   const resp = await fetch(path, { credentials: "same-origin", ...init });
-  if (resp.status === 401) throw new AuthError("login");
+  if (resp.status === 401) {
+    session.known = false;
+    throw new AuthError("login");
+  }
   if (!resp.ok) {
     let message = `Errore ${resp.status}`;
     try {
@@ -246,7 +302,14 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     throw new Error(message);
   }
-  return resp.json() as Promise<T>;
+  const data = (await resp.json()) as T;
+  if (!init.method || init.method === "GET") remember(path, data);
+  return data;
+}
+
+/** Ultima risposta salvata per questa lettura, senza chiamare il server (undefined se non c'è). */
+function peek<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (init.method && init.method !== "GET" ? undefined : recall<T>(path)) as unknown as Promise<T>;
 }
 
 const json = (body: unknown): RequestInit => ({
@@ -254,7 +317,9 @@ const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-export const api = {
+type Req = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+const makeApi = (req: Req) => ({
   me: () => req<{ app: string; user_id: number; name: string; owner: boolean; photos: boolean; graded: boolean }>("/api/me"),
   rename: (name: string) => req<{ name: string }>("/api/me", { method: "PATCH", ...json({ name }) }),
   createInvite: () => req<{ code: string; path: string; expires_at: string }>("/api/invites", { method: "POST" }),
@@ -330,4 +395,13 @@ export const api = {
     req<{ item: CollectionItem | null; owned: OwnedItem[] }>("/api/collection-items", { method: "PUT", ...json(body) }),
   confirmItem: (id: number) => req<{ ok: boolean }>(`/api/collection-items/${id}/confirm`, { method: "POST" }),
   deleteItem: (id: number) => req<{ ok: boolean }>(`/api/collection-items/${id}`, { method: "DELETE" }),
+});
+
+export const api = makeApi(req);
+
+type Api = typeof api;
+/** Stesse letture di `api`, ma restituiscono subito la copia salvata (o undefined): `cached.sets("en")`. */
+export const cached = makeApi(peek) as unknown as {
+  [K in keyof Api]: (...args: Parameters<Api[K]>) => Awaited<ReturnType<Api[K]>> | undefined;
 };
+

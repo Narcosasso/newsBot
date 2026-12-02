@@ -1,5 +1,5 @@
-import { useEffect, useState } from "preact/hooks";
-import { api, AuthError } from "./api";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { api, AuthError, forgetAll, session } from "./api";
 import { CardDetailScreen } from "./screens/CardDetail";
 import { LoginScreen } from "./screens/Login";
 import { ScanScreen } from "./screens/Scan";
@@ -37,7 +37,9 @@ function useRoute(): string[] {
 
 export function App() {
   const route = useRoute();
-  const [state, setState] = useState<"loading" | "login" | "ready">("loading");
+  // Se su questo telefono c'era già una sessione l'app si apre subito; il server conferma in sottofondo.
+  const [state, setState] = useState<"loading" | "login" | "ready">(session.known ? "ready" : "loading");
+  const signedIn = () => { forgetAll(); session.known = true; setState("ready"); };
   const [lastTab, setLastTab] = useState<Tab>("search");
   const [lastPath, setLastPath] = useState("search");  // chiudendo una carta si torna esattamente qui
   const [pending, setPending] = useState(0);           // scambi che aspettano una tua risposta
@@ -53,7 +55,7 @@ export function App() {
   const check = () =>
     api
       .me()
-      .then(() => setState("ready"))
+      .then(() => { session.known = true; setState("ready"); })
       .catch((e) => setState(e instanceof AuthError ? "login" : "ready"));
 
   useEffect(() => {
@@ -76,9 +78,27 @@ export function App() {
     }
   }, [route.join("/"), isCard]);
 
+  // Ogni scheda ricorda fin dove eri arrivato: cambiando scheda e tornando indietro riparti da lì.
+  const scrolls = useRef<Record<string, number>>({});
+  const shown = useRef(tab);
+  useLayoutEffect(() => {
+    if (shown.current === tab) return;
+    scrolls.current[shown.current] = lastScroll.current;
+    shown.current = tab;
+    window.scrollTo(0, scrolls.current[tab] ?? 0);
+  }, [tab]);
+  const lastScroll = useRef(0);
+  useEffect(() => {
+    const on = () => { if (!isCardRef.current) lastScroll.current = window.scrollY; };
+    window.addEventListener("scroll", on, { passive: true });
+    return () => window.removeEventListener("scroll", on);
+  }, []);
+  const isCardRef = useRef(isCard);
+  isCardRef.current = isCard;
+
   if (state === "loading") return <div class="splash"><Icon name="vault" size={64} /></div>;
-  if (head === "invite" && route[1]) return <InviteScreen code={route[1]} onDone={() => setState("ready")} />;
-  if (state === "login") return <LoginScreen onDone={() => setState("ready")} />;
+  if (head === "invite" && route[1]) return <InviteScreen code={route[1]} onDone={signedIn} />;
+  if (state === "login") return <LoginScreen onDone={signedIn} />;
 
   return (
     <div class="app">

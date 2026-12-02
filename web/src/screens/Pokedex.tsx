@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { api, type Pokedex } from "../api";
+import { api, cached, type Pokedex } from "../api";
 import { Header, Icon, SortBar, type SortOption, Spinner, sortBy } from "../ui";
 import { searchFor } from "./Search";
 
@@ -15,7 +15,7 @@ const SORTS: SortOption[] = [
 const view = { sort: "number", desc: false };
 
 export function PokedexScreen() {
-  const [data, setData] = useState<Pokedex | null>(null);
+  const [data, setData] = useState<Pokedex | null>(() => cached.pokedex() ?? null);
   const [error, setError] = useState<string | null>(null);
   const [gen, setGen] = useState(lastGen);
   const [only, setOnly] = useState(lastOnly);

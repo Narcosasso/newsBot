@@ -1,11 +1,29 @@
-// Service worker di PokeVault: apre l'app subito anche con rete lenta.
-// - pagine: prima la rete (così ricevi sempre l'ultima versione), la copia salvata solo se sei offline
-// - file /assets/ (hanno l'impronta nel nome, non cambiano mai): dalla cache
-// - /api e immagini esterne: mai in cache qui (i prezzi devono essere freschi)
-const CACHE = "pokevault-v3";
+// Service worker di PokeVault: l'app si apre all'istante, anche se il server si sta ancora svegliando.
+// - pagina e file /assets/ (hanno l'impronta nel nome): dalla copia sul telefono; la pagina si aggiorna in
+//   sottofondo a ogni apertura, quindi una nuova versione dell'app si vede dall'apertura successiva
+// - /api e immagini esterne: mai in cache qui (le copie dei dati le gestisce l'app)
+const CACHE = "pokevault-v4";
+const ASSET = /\/assets\/[^"' )]+/g;
+
+/** Scarica la pagina, salva lei e i file che usa, e toglie i file delle versioni vecchie. */
+async function refreshShell() {
+  const resp = await fetch("/", { cache: "no-store" });
+  if (!resp.ok) return resp;
+  const html = await resp.clone().text();
+  const cache = await caches.open(CACHE);
+  const assets = [...new Set(html.match(ASSET) || [])];
+  await Promise.all(assets.map(async (a) => { if (!(await cache.match(a))) await cache.add(a); }));
+  await cache.put("/", resp.clone());
+  for (const req of await cache.keys()) {
+    const path = new URL(req.url).pathname;
+    if (path.startsWith("/assets/") && !assets.includes(path)) await cache.delete(req);
+  }
+  return resp;
+}
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest"])));
+  event.waitUntil(refreshShell().catch(() => {}).then(() =>
+    caches.open(CACHE).then((c) => c.add("/manifest.webmanifest")).catch(() => {})));
   self.skipWaiting();
 });
 
@@ -21,14 +39,16 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) {
     return;
   }
-  if (url.pathname.startsWith("/assets/")) {
+  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) {
     event.respondWith(
       caches.match(event.request).then(
         (hit) =>
           hit ||
           fetch(event.request).then((resp) => {
-            const copy = resp.clone();
-            caches.open(CACHE).then((c) => c.put(event.request, copy));
+            if (resp.ok) {
+              const copy = resp.clone();
+              caches.open(CACHE).then((c) => c.put(event.request, copy));
+            }
             return resp;
           }),
       ),
@@ -36,14 +56,15 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (event.request.mode === "navigate") {
+    const fresh = refreshShell();
     event.respondWith(
-      fetch(event.request)
-        .then((resp) => {
-          const copy = resp.clone();
-          caches.open(CACHE).then((c) => c.put("/", copy));
-          return resp;
-        })
-        .catch(() => caches.match("/")),
+      caches.match("/").then((hit) => {
+        if (hit) {
+          event.waitUntil(fresh.catch(() => {}));
+          return hit;
+        }
+        return fresh.catch(() => caches.match("/"));
+      }),
     );
   }
 });
