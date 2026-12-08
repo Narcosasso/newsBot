@@ -48,8 +48,12 @@ jobs:
           IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${SERVICE}:${GITHUB_SHA}"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-          docker build -t "$IMAGE" .
+          # Niente attestazioni (provenance, SBOM): ogni deploy crea una sola versione nel registro, non un indice
+          # OCI con tre versioni (immagine, attestazione, indice) che la pulizia conterebbe separatamente.
+          docker build --provenance=false --sbom=false -t "$IMAGE" .
           docker push "$IMAGE"
+          docker buildx imagetools inspect --raw "$IMAGE" \
+            | python3 -c 'import json, sys; sys.exit("Immagine pubblicata come indice: controlla il build" if "manifests" in json.load(sys.stdin) else 0)'
 
       # Ordine: job → migrazioni → servizio senza traffico → /health della revisione nuova → traffico.
       # Se un passo fallisce il deploy si ferma e il traffico resta sulla revisione precedente.
@@ -83,5 +87,12 @@ jobs:
 
       - name: 5. Traffico alla revisione nuova
         run: |
+          PRIMA="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format json \
+            | jq -r '.status.traffic | max_by(.percent // 0) | .revisionName')"
+          echo "PRIMA=$PRIMA" >> "$GITHUB_ENV"
+          echo "Revisione con il traffico finora: $PRIMA"
           gcloud run services update-traffic "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
             --to-revisions "$REVISION=100" --quiet
+
+      - name: 6. Immagini della revisione attiva e della precedente al riparo dalla pulizia del registro
+        run: ./deploy/proteggi-immagini.sh "$REVISION" "$PRIMA"

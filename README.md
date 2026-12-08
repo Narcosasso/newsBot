@@ -527,8 +527,13 @@ Lo script, rilanciabile:
   service account con i soli permessi necessari;
 - `secrets` copia in Secret Manager i segreti compilati nel `.env`, passandoli da stdin; crea una nuova versione solo
   se il valore è cambiato;
-- `deploy` costruisce l'immagine con Cloud Build (`.env` escluso dal caricamento tramite `.gcloudignore`), pubblica
-  il webhook e il job con la stessa immagine e tiene solo le ultime 2 immagini;
+- `deploy` costruisce l'immagine con Docker in Cloud Shell, come il deploy da GitHub (`.env` escluso tramite
+  `.dockerignore`; senza attestazioni, quindi una sola versione nel registro per ogni deploy), pubblica il webhook e
+  il job con la stessa immagine e mette i tag che proteggono dalla pulizia del registro le immagini della revisione
+  attiva e della precedente (vedi «Immagini nel registro e pulizia»);
+- `immagini` fa solo l'ultima parte, i tag sulle immagini in uso;
+- `pulizia-on` attiva la pulizia del registro, `pulizia-off` la rimette in prova: nessun altro comando né il deploy
+  da GitHub la toccano;
 - `schedule` pianifica il job ogni giorno alle 04:00 e alle 14:00 ora italiana;
 - alla fine stampa il **Callback URL**, es. `https://cardbot-xxxx.europe-west1.run.app/webhook`.
 
@@ -602,7 +607,8 @@ PROJECT_ID=cardbot-123456 ./deploy/gcp.sh deploy
 
 Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.sh deploy`) o da GitHub, fa:
 
-1. immagine nuova e, con `gcp.sh`, revisione nuova del servizio **senza traffico**;
+1. immagine nuova (`docker build --provenance=false --sbom=false`: una sola versione nel registro, il deploy si
+   ferma se esce un indice) e, con `gcp.sh`, revisione nuova del servizio **senza traffico**;
 2. job `cardbot-poll` sull'immagine nuova;
 3. migrazioni, bloccanti: `gcloud run jobs execute cardbot-poll --args=alembic,upgrade,head --wait`; se falliscono
    il deploy si ferma. Su Postgres prendono un *advisory lock* di transazione (`pg_advisory_xact_lock`): se intanto
@@ -616,9 +622,44 @@ Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.
    dice solo `{"status": "ok"}` o `{"status": "errore"}`; le versioni trovate e attese, o l'errore, sono nei log del
    servizio (`gcloud run services logs read cardbot --region europe-west1`). L'esito resta in memoria 5 minuti se
    positivo e 5 secondi se negativo, così le chiamate ripetute non interrogano ogni volta il database;
-6. solo allora tutto il traffico va alla revisione nuova.
+6. solo allora tutto il traffico va alla revisione nuova;
+7. tag `attiva` sull'immagine della revisione nuova e `precedente` su quella che aveva il traffico fino a un attimo
+   prima (`deploy/proteggi-immagini.sh`): la pulizia del registro non le cancella mai. Se questo passo fallisce il
+   traffico è già sulla revisione nuova; il deploy risulta comunque fallito, così te ne accorgi: rilancia
+   `./deploy/gcp.sh immagini`. Il deploy non attiva né modifica la regola di pulizia.
 
 Il primo deploy in assoluto (servizio ancora inesistente) crea il servizio direttamente, poi esegue le migrazioni.
+
+### Immagini nel registro e pulizia
+
+Le immagini stanno in Artifact Registry, repository `cloud-run-source-deploy` (quota gratuita 0,5 GB). La regola
+`deploy/artifact-cleanup.json`:
+
+- **tiene sempre** le versioni con un tag che inizia per `attiva` o `precedente`: l'immagine della revisione con il
+  traffico e quella della revisione che lo aveva prima, cioè quella per tornare indietro. Un servizio che scala a
+  zero riparte dall'immagine della sua revisione: se sparisse, non ripartirebbe;
+- **tiene** le ultime 5 versioni, qualunque siano;
+- **cancella** le altre dopo un giorno.
+
+Le regole *Keep* vincono sempre su quelle *Delete*. Il tag va sul digest che Cloud Run ha registrato per la
+revisione (`status.imageDigest`), cioè l'immagine che la revisione esegue davvero. Le immagini fino al deploy #1
+compreso sono indici OCI con tre versioni (indice, immagine amd64, attestazione), ma Cloud Run registra il digest
+dell'immagine amd64: è quella che riceve il tag, l'indice e l'attestazione non servono per ripartire. Le immagini
+nuove non sono indici (`--provenance=false --sbom=false`).
+
+**Attivare la pulizia** è un passo manuale ed esplicito: nessun deploy lo fa. Una volta sola, in Cloud Shell:
+
+```bash
+PROJECT_ID=cardbot-514522 ./deploy/gcp.sh immagini      # tag "attiva" e "precedente" sulle immagini in uso
+PROJECT_ID=cardbot-514522 ./deploy/gcp.sh pulizia-on    # mostra immagini e tag, chiede conferma, attiva la pulizia
+```
+
+`pulizia-on` elenca le immagini con i loro tag: controlla che `attiva` e `precedente` siano sulle immagini delle
+revisioni giuste (`gcloud run revisions describe NOME --region europe-west1 --format 'value(status.imageDigest)'`)
+prima di rispondere `s`. Per rimetterla in prova senza cancellare niente: `./deploy/gcp.sh pulizia-off`.
+Lo script dei tag sceglie come precedente la revisione creata subito prima di quella attiva: se è una candidata
+scartata, indica tu quella giusta, `./deploy/gcp.sh immagini REVISIONE-ATTIVA REVISIONE-PRECEDENTE`. Dopo,
+ogni deploy sposta i tag da solo.
 
 ### Backup, ripristino e tornare indietro
 
@@ -646,14 +687,21 @@ In alternativa Neon ripristina il database a un istante qualsiasi delle ultime o
 **Tornare indietro**, secondo il punto in cui il deploy si è fermato. Durante il ritorno indietro ferma il
 controllo notturno (`gcloud scheduler jobs pause cardbot-poll-daily --location europe-west1`, poi `resume`): il job
 notturno riapplica le migrazioni della sua immagine prima di partire e annullerebbe un downgrade fatto a metà.
-Prima annota l'immagine precedente (il
-registro tiene le ultime 2, `deploy/artifact-cleanup.json`) e la versione dello schema prima del deploy (nei log
-dell'esecuzione delle migrazioni: `Running upgrade 0007 -> 0008`):
+Prima annota l'immagine precedente e la versione dello schema prima del deploy (nei log dell'esecuzione delle
+migrazioni: `Running upgrade 0007 -> 0008`). L'immagine della revisione che aveva il traffico prima del deploy ha
+il tag `precedente` e la pulizia del registro non la tocca (vedi «Immagini nel registro e pulizia»); usa il suo
+digest, che non cambia anche se i tag si spostano:
 
 ```bash
 gcloud run revisions list --service cardbot --region europe-west1          # la prima è la più recente
-gcloud run revisions describe NOME-REVISIONE-PRECEDENTE --region europe-west1 --format 'value(spec.containers[0].image)'
+gcloud run revisions describe NOME-REVISIONE-PRECEDENTE --region europe-west1 --format 'value(status.imageDigest)'
 ```
+
+Le revisioni più vecchie della precedente possono non avere più l'immagine (il registro tiene solo le ultime 5
+versioni oltre a `attiva` e `precedente`): per tornare indietro di più deploy, controlla prima con il comando sopra e
+`gcloud artifacts docker images list` che l'immagine ci sia ancora. Dopo un ritorno indietro non serve spostare i
+tag: `attiva` resta sull'immagine nuova e `precedente` su quella che ora ha il traffico, entrambe protette; il
+deploy successivo li rimette a posto.
 
 - **Migrazioni fallite (passo 3).** Il traffico non si è mai spostato e su Postgres le migrazioni sono in una
   transazione: lo schema è rimasto quello di prima. Rimetti solo il job sull'immagine precedente:
