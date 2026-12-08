@@ -605,8 +605,11 @@ Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.
 1. immagine nuova e, con `gcp.sh`, revisione nuova del servizio **senza traffico**;
 2. job `cardbot-poll` sull'immagine nuova;
 3. migrazioni, bloccanti: `gcloud run jobs execute cardbot-poll --args=alembic,upgrade,head --wait`; se falliscono
-   il deploy si ferma. Su Postgres prendono un *advisory lock*: se intanto sta migrando qualcun altro (il job
-   notturno, un altro deploy) aspettano che finisca e poi trovano lo schema già aggiornato;
+   il deploy si ferma. Su Postgres prendono un *advisory lock* di transazione (`pg_advisory_xact_lock`): se intanto
+   sta migrando qualcun altro (il job notturno, un altro deploy) aspettano che finisca e poi trovano lo schema già
+   aggiornato. Tutte le migrazioni girano in un'unica transazione e il lock si libera da solo al commit o al
+   rollback, quindi funziona anche attraverso il pooler di Neon (PgBouncer in transaction mode, l'URL `-pooler`),
+   dove un lock di sessione potrebbe restare preso su una connessione del pooler;
 4. (GitHub) revisione nuova del servizio senza traffico, con l'etichetta `candidata`;
 5. `/health` della revisione nuova (ogni tentativo al massimo 30 secondi): 503 se il database non è alla versione
    delle migrazioni del codice o non risponde; dopo un minuto di errori il deploy si ferma. La risposta pubblica

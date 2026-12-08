@@ -18,7 +18,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
 
-MIGRATION_LOCK_KEY = 7210482911   # pg_advisory_lock delle migrazioni (migrations/env.py)
+MIGRATION_LOCK_KEY = 7210482911   # pg_advisory_xact_lock delle migrazioni (migrations/env.py)
 OK_TTL = 300    # secondi: dopo un controllo riuscito non interroga il database a ogni /health
 FAIL_TTL = 5    # secondi: anche l'esito negativo resta un attimo, così chiamate ripetute non martellano il database
 
