@@ -12,6 +12,8 @@
 #
 # Crea un service account "cardbot-deployer" che può SOLO:
 #   - caricare immagini nel repository cloud-run-source-deploy (Artifact Registry Writer, su quel repository);
+#   - spostare i tag "attiva" e "precedente" in quel repository (ruolo personalizzato con tags.create/update/delete,
+#     su quel repository: spostare un tag esistente richiede tags.delete, che Artifact Registry Writer non ha);
 #   - aggiornare il servizio cardbot e il job cardbot-poll (Cloud Run Developer, solo su quei due);
 #   - avviare il job cardbot-poll con argomenti diversi, per le migrazioni del deploy (incluso in Cloud Run Developer);
 #   - farli girare con l'account cardbot-runtime (Service Account User, solo su quell'account).
@@ -28,6 +30,8 @@ esac
 REGION="${REGION:-europe-west1}"
 SERVICE="${SERVICE:-cardbot}"
 JOB="${JOB:-cardbot-poll}"
+TAG_ROLE_ID="${TAG_ROLE_ID:-cardbotTagWriter}"   # ruolo personalizzato del progetto per spostare i tag
+TAG_PERMISSIONS="artifactregistry.tags.create,artifactregistry.tags.update,artifactregistry.tags.delete"
 POOL="github"
 PROVIDER="github-actions"
 DEPLOYER="cardbot-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -63,9 +67,23 @@ POOL_ID="projects/${NUMBER}/locations/global/workloadIdentityPools/${POOL}"
 gc iam service-accounts add-iam-policy-binding "$DEPLOYER" --role roles/iam.workloadIdentityUser \
   --member "principalSet://iam.googleapis.com/${POOL_ID}/attribute.repository_id/${GITHUB_REPO_ID}" >/dev/null
 
+# Ruolo personalizzato per spostare i tag delle immagini (deploy/proteggi-immagini.sh): creato, o riportato a questi
+# soli permessi se esiste già; se era stato cancellato (resta recuperabile per qualche giorno) viene ripristinato.
+role_state="$(gcloud iam roles describe "$TAG_ROLE_ID" --project "$PROJECT_ID" --format 'value(deleted)' 2>/dev/null || echo assente)"
+if [ "$role_state" = assente ]; then
+  gcloud iam roles create "$TAG_ROLE_ID" --project "$PROJECT_ID" --title "Spostare i tag delle immagini (cardbot)" \
+    --description "Creare, spostare e togliere tag in Artifact Registry, per il deploy da GitHub" \
+    --permissions "$TAG_PERMISSIONS" --stage GA >/dev/null
+else
+  [ "$role_state" = True ] && gcloud iam roles undelete "$TAG_ROLE_ID" --project "$PROJECT_ID" >/dev/null
+  gcloud iam roles update "$TAG_ROLE_ID" --project "$PROJECT_ID" --permissions "$TAG_PERMISSIONS" --quiet >/dev/null
+fi
+
 # Permessi minimi, ognuno sulla sola risorsa che serve.
 gc artifacts repositories add-iam-policy-binding cloud-run-source-deploy --location "$REGION" \
   --member "serviceAccount:${DEPLOYER}" --role roles/artifactregistry.writer >/dev/null
+gc artifacts repositories add-iam-policy-binding cloud-run-source-deploy --location "$REGION" \
+  --member "serviceAccount:${DEPLOYER}" --role "projects/${PROJECT_ID}/roles/${TAG_ROLE_ID}" >/dev/null
 gc run services add-iam-policy-binding "$SERVICE" --region "$REGION" \
   --member "serviceAccount:${DEPLOYER}" --role roles/run.developer >/dev/null
 gc run jobs add-iam-policy-binding "$JOB" --region "$REGION" \

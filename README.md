@@ -630,7 +630,8 @@ PROJECT_ID=cardbot-123456 ./deploy/gcp.sh deploy
 Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.sh deploy`) o da GitHub, fa:
 
 1. immagine nuova (`docker build --provenance=false --sbom=false`: una sola versione nel registro, il deploy si
-   ferma se esce un indice) e, con `gcp.sh`, revisione nuova del servizio **senza traffico**;
+   ferma se esce un indice). Da GitHub l'immagine ha il tag del commit: se c'è già (rerun dello stesso deploy)
+   viene riusata invece di ricostruirla, così il rerun non aggiunge versioni al registro e, con `gcp.sh`, revisione nuova del servizio **senza traffico**;
 2. job `cardbot-poll` sull'immagine nuova;
 3. migrazioni, bloccanti: `gcloud run jobs execute cardbot-poll --args=alembic,upgrade,head --wait`; se falliscono
    il deploy si ferma. Su Postgres prendono un *advisory lock* di transazione (`pg_advisory_xact_lock`): se intanto
@@ -648,7 +649,9 @@ Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.
 7. tag `attiva` sull'immagine della revisione nuova e `precedente` su quella che aveva il traffico fino a un attimo
    prima (`deploy/proteggi-immagini.sh`): la pulizia del registro non le cancella mai. Se questo passo fallisce il
    traffico è già sulla revisione nuova; il deploy risulta comunque fallito, così te ne accorgi: rilancia
-   `./deploy/gcp.sh immagini`. Il deploy non attiva né modifica la regola di pulizia.
+   `./deploy/gcp.sh immagini`. Spostare un tag esistente richiede il permesso `tags.delete`: dal deploy di GitHub lo
+   dà il ruolo `cardbotTagWriter` (vedi «Deploy automatico da GitHub»). Il deploy non attiva né modifica la regola
+   di pulizia.
 
 Il primo deploy in assoluto (servizio ancora inesistente) crea il servizio direttamente, poi esegue le migrazioni.
 
@@ -764,10 +767,20 @@ maiuscole esatte:
 PROJECT_ID=cardbot-123456 GITHUB_REPO=Narcosasso/newsBot GITHUB_REPO_ID=1222941256 ./deploy/github-wif.sh
 ```
 
-Crea il service account `cardbot-deployer` con i soli permessi per pubblicare: scrivere immagini nel repository
-`cloud-run-source-deploy`, aggiornare il servizio `cardbot` e il job `cardbot-poll` e avviare il job con gli
-argomenti delle migrazioni, farli girare come `cardbot-runtime`. Nessun accesso a segreti, database o altre risorse
-del progetto. Alla fine stampa le 4 variabili da creare su GitHub (*Settings > Secrets and variables > Actions >
+Crea il service account `cardbot-deployer` con i soli permessi per pubblicare, ognuno sulla sola risorsa che serve.
+Nessun accesso a segreti, database o altre risorse del progetto:
+
+| Risorsa | Ruolo | A cosa serve |
+|---|---|---|
+| repository `cloud-run-source-deploy` | Artifact Registry Writer | caricare l'immagine, controllare se c'è già, leggere i manifest |
+| repository `cloud-run-source-deploy` | `cardbotTagWriter` (personalizzato: `artifactregistry.tags.create`, `.update`, `.delete`) | spostare i tag `attiva` e `precedente` (passo 7): spostare un tag esistente richiede `tags.delete`, che Writer non ha |
+| servizio `cardbot` | Cloud Run Developer | revisione nuova senza traffico, lettura delle revisioni, spostamento del traffico |
+| job `cardbot-poll` | Cloud Run Developer | aggiornare l'immagine, avviarlo con gli argomenti delle migrazioni |
+| service account `cardbot-runtime` | Service Account User | far girare servizio e job con quell'account |
+| service account `cardbot-deployer` | Workload Identity User, solo per il repository GitHub con quell'ID | ottenere il token da GitHub Actions, solo dal branch `main` |
+
+Il ruolo `cardbotTagWriter` è definito nel progetto e assegnato solo sul repository delle immagini; lo script lo crea,
+o lo riporta a quei tre permessi se esiste già (per un altro ID: `TAG_ROLE_ID=…`). Alla fine stampa le 4 variabili da creare su GitHub (*Settings > Secrets and variables > Actions >
 Variables*: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`; non sono segreti) e l'ambiente
 `production` (con *Required reviewers* se vuoi approvare ogni pubblicazione). Variabili d'ambiente, segreti e
 impostazioni del servizio restano quelli messi da `gcp.sh`: il workflow cambia solo l'immagine. Si può lanciare
