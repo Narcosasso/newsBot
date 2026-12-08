@@ -1,8 +1,13 @@
 [
   {
-    "name": "tieni-ultime-2",
+    "name": "tieni-attiva-e-precedente",
     "action": {"type": "Keep"},
-    "mostRecentVersions": {"keepCount": 2}
+    "condition": {"tagState": "tagged", "tagPrefixes": ["attiva", "precedente"]}
+  },
+  {
+    "name": "tieni-ultime-5",
+    "action": {"type": "Keep"},
+    "mostRecentVersions": {"keepCount": 5}
   },
   {
     "name": "elimina-vecchie",

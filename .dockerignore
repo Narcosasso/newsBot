@@ -1,7 +1,9 @@
 .git
 .github
 .venv
-.env
+**/.env
+**/.env.*
+!.env.example
 *.db
 **/__pycache__
 .pytest_cache
