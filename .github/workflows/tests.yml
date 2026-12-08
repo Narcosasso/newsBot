@@ -2,7 +2,12 @@ name: Test
 
 on:
   push:
+    branches-ignore: [main]   # su main i test li lancia il workflow Deploy, prima di pubblicare
   pull_request:
+  workflow_call:              # usato da deploy.yml
+
+permissions:
+  contents: read
 
 jobs:
   pytest:

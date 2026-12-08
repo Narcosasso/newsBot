@@ -598,6 +598,64 @@ PROJECT_ID=cardbot-123456 ./deploy/gcp.sh secrets
 PROJECT_ID=cardbot-123456 ./deploy/gcp.sh deploy
 ```
 
+### Backup, ripristino e tornare indietro
+
+Backup del database prima di un deploy (Cloud Shell; `pg_dump` arriva dall'immagine Docker di Postgres, nessuna
+installazione). La connessione viene da Secret Manager e non finisce né sullo schermo né nella cronologia:
+
+```bash
+export DATABASE_URL="$(gcloud secrets versions access latest --secret DATABASE_URL --project cardbot-123456)"
+docker run --rm -e DATABASE_URL postgres:17 sh -c 'pg_dump --format=custom --no-owner --no-privileges "$DATABASE_URL"' > cardbot-$(date +%Y%m%d-%H%M).dump
+docker run --rm -i postgres:17 pg_restore --list < cardbot-AAAAMMGG-HHMM.dump | grep "TABLE DATA"   # controllo: elenca le tabelle salvate
+```
+
+Ripristino (sostituisce tutto il contenuto del database con quello del backup): prima ferma il controllo notturno,
+poi ripristina, poi riattivalo.
+
+```bash
+gcloud scheduler jobs pause cardbot-poll-daily --location europe-west1
+docker run --rm -i -e DATABASE_URL postgres:17 sh -c 'pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction -d "$DATABASE_URL"' < cardbot-AAAAMMGG-HHMM.dump
+gcloud scheduler jobs resume cardbot-poll-daily --location europe-west1
+```
+
+In alternativa Neon ripristina il database a un istante qualsiasi delle ultime ore (console Neon, *Restore*).
+
+Tornare alla versione precedente dell'app:
+
+```bash
+gcloud run revisions list --service cardbot --region europe-west1          # la prima è l'ultima pubblicata
+gcloud run services update-traffic cardbot --region europe-west1 --to-revisions NOME-REVISIONE-PRECEDENTE=100
+```
+
+Il servizio vecchio funziona anche con il database già migrato (le colonne nuove hanno valori predefiniti; se
+all'avvio scrive «Can't locate revision», è solo un avviso). Il **job** invece si ferma su una migrazione che non
+conosce: se devi riportare indietro anche lui, prima ripristina il backup (oppure riporta indietro lo schema con
+l'immagine nuova, perdendo i dati aggiunti dalle migrazioni: `gcloud run jobs execute cardbot-poll --region
+europe-west1 --args=alembic,downgrade,0007 --wait`), poi `gcloud run jobs update cardbot-poll --region europe-west1
+--image IMMAGINE-PRECEDENTE`. L'immagine precedente resta disponibile: il registro tiene le ultime 2
+(`deploy/artifact-cleanup.json`). Per tornare all'ultima versione: `--to-latest` al posto di `--to-revisions`.
+
+### Deploy automatico da GitHub (senza chiavi)
+
+`.github/workflows/deploy.yml` pubblica quando una modifica entra in `main`: prima pytest (SQLite e Postgres), build
+dell'app e test smoke con Playwright (`tests.yml`), poi immagine, servizio, controllo di `/health` e job. Se un
+passo fallisce non si pubblica nulla. GitHub non ha chiavi di Google: chiede ogni volta un token temporaneo con
+Workload Identity Federation, accettato solo dal branch `main` di questo repository.
+
+Configurazione, una volta sola, in Cloud Shell (dopo almeno un `./deploy/gcp.sh deploy`):
+
+```bash
+PROJECT_ID=cardbot-123456 GITHUB_REPO=proprietario/repo ./deploy/github-wif.sh
+```
+
+Crea il service account `cardbot-deployer` con i soli permessi per pubblicare: scrivere immagini nel repository
+`cloud-run-source-deploy`, aggiornare il servizio `cardbot` e il job `cardbot-poll`, farli girare come
+`cardbot-runtime`. Nessun accesso a segreti, database o altre risorse del progetto. Alla fine stampa le 4 variabili
+da creare su GitHub (*Settings > Secrets and variables > Actions > Variables*: `GCP_PROJECT_ID`, `GCP_REGION`,
+`GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`; non sono segreti) e l'ambiente `production` (con *Required reviewers* se vuoi
+approvare ogni pubblicazione). Variabili d'ambiente, segreti e impostazioni del servizio restano quelli messi da
+`gcp.sh`: il workflow cambia solo l'immagine. Si può lanciare anche a mano (*Actions > Deploy > Run workflow*).
+
 ### Costi attesi (quote verificate a novembre 2026, ricontrolla le pagine ufficiali)
 
 - **Cloud Run**: il webhook usa la CPU sempre allocata, perché la foto si elabora dopo aver già risposto a Meta.
