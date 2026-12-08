@@ -114,7 +114,7 @@ python -m cardbot.jobs.images            # solo elenco: carte senza foto, divise
 python -m cardbot.jobs.images --repair   # cerca di nuovo le foto e dice quante ne ha trovate
 ```
 
-In produzione (stessa immagine del job, le migrazioni partono prima):
+In produzione (stessa immagine del job; lo schema lo aggiorna il deploy):
 
 ```bash
 gcloud run jobs execute cardbot-poll --region europe-west1 --wait --args=python,-m,cardbot.jobs.images,--repair
@@ -428,7 +428,7 @@ cardbot/
 └── cli.py                 # simulatore e lookup prezzi da terminale
 migrations/                # Alembic
 deploy/gcp.sh              # deploy su Google Cloud
-deploy/entrypoint.sh       # avvio container: migrazioni, poi webhook o job
+deploy/entrypoint.sh       # avvio container: webhook, job (migra e controlla) o comando
 Dockerfile
 ```
 
@@ -582,7 +582,7 @@ Log del webhook:
 gcloud run services logs read cardbot --region europe-west1 --limit 50
 ```
 
-Dopo una modifica al codice (le migrazioni del database partono da sole all'avvio):
+Dopo una modifica al codice (immagine, migrazioni, controllo e traffico: vedi «Ordine del deploy»):
 
 ```bash
 PROJECT_ID=cardbot-123456 ./deploy/gcp.sh deploy
@@ -598,15 +598,31 @@ PROJECT_ID=cardbot-123456 ./deploy/gcp.sh secrets
 PROJECT_ID=cardbot-123456 ./deploy/gcp.sh deploy
 ```
 
+### Ordine del deploy
+
+Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.sh deploy`) o da GitHub, fa:
+
+1. immagine nuova e, con `gcp.sh`, revisione nuova del servizio **senza traffico**;
+2. job `cardbot-poll` sull'immagine nuova;
+3. migrazioni, bloccanti: `gcloud run jobs execute cardbot-poll --args=alembic,upgrade,head --wait`; se falliscono
+   il deploy si ferma;
+4. (GitHub) revisione nuova del servizio senza traffico, con l'etichetta `candidata`;
+5. `/health` della revisione nuova: risponde 503 se il database non è alla versione delle migrazioni del codice
+   (o non risponde); dopo un minuto di 503 il deploy si ferma;
+6. solo allora tutto il traffico va alla revisione nuova.
+
+Il primo deploy in assoluto (servizio ancora inesistente) crea il servizio direttamente, poi esegue le migrazioni.
+
 ### Backup, ripristino e tornare indietro
 
 Backup del database prima di un deploy (Cloud Shell; `pg_dump` arriva dall'immagine Docker di Postgres, nessuna
-installazione). La connessione viene da Secret Manager e non finisce né sullo schermo né nella cronologia:
+installazione). Serve la versione **18**, come il server Neon: un `pg_dump` più vecchio del server si rifiuta.
+La connessione viene da Secret Manager e non finisce né sullo schermo né nella cronologia:
 
 ```bash
 export DATABASE_URL="$(gcloud secrets versions access latest --secret DATABASE_URL --project cardbot-123456)"
-docker run --rm -e DATABASE_URL postgres:17 sh -c 'pg_dump --format=custom --no-owner --no-privileges "$DATABASE_URL"' > cardbot-$(date +%Y%m%d-%H%M).dump
-docker run --rm -i postgres:17 pg_restore --list < cardbot-AAAAMMGG-HHMM.dump | grep "TABLE DATA"   # controllo: elenca le tabelle salvate
+docker run --rm -e DATABASE_URL postgres:18 sh -c 'pg_dump --format=custom --no-owner --no-privileges "$DATABASE_URL"' > cardbot-$(date +%Y%m%d-%H%M).dump
+docker run --rm -i postgres:18 pg_restore --list < cardbot-AAAAMMGG-HHMM.dump | grep "TABLE DATA"   # controllo: elenca le tabelle salvate
 ```
 
 Ripristino (sostituisce tutto il contenuto del database con quello del backup): prima ferma il controllo notturno,
@@ -614,47 +630,64 @@ poi ripristina, poi riattivalo.
 
 ```bash
 gcloud scheduler jobs pause cardbot-poll-daily --location europe-west1
-docker run --rm -i -e DATABASE_URL postgres:17 sh -c 'pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction -d "$DATABASE_URL"' < cardbot-AAAAMMGG-HHMM.dump
+docker run --rm -i -e DATABASE_URL postgres:18 sh -c 'pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction -d "$DATABASE_URL"' < cardbot-AAAAMMGG-HHMM.dump
 gcloud scheduler jobs resume cardbot-poll-daily --location europe-west1
 ```
 
 In alternativa Neon ripristina il database a un istante qualsiasi delle ultime ore (console Neon, *Restore*).
 
-Tornare alla versione precedente dell'app:
+**Tornare indietro**, secondo il punto in cui il deploy si è fermato. Prima annota l'immagine precedente (il
+registro tiene le ultime 2, `deploy/artifact-cleanup.json`) e la versione dello schema prima del deploy (nei log
+dell'esecuzione delle migrazioni: `Running upgrade 0007 -> 0008`):
 
 ```bash
-gcloud run revisions list --service cardbot --region europe-west1          # la prima è l'ultima pubblicata
-gcloud run services update-traffic cardbot --region europe-west1 --to-revisions NOME-REVISIONE-PRECEDENTE=100
+gcloud run revisions list --service cardbot --region europe-west1          # la prima è la più recente
+gcloud run revisions describe NOME-REVISIONE-PRECEDENTE --region europe-west1 --format 'value(spec.containers[0].image)'
 ```
 
-Il servizio vecchio funziona anche con il database già migrato (le colonne nuove hanno valori predefiniti; se
-all'avvio scrive «Can't locate revision», è solo un avviso). Il **job** invece si ferma su una migrazione che non
-conosce: se devi riportare indietro anche lui, prima ripristina il backup (oppure riporta indietro lo schema con
-l'immagine nuova, perdendo i dati aggiunti dalle migrazioni: `gcloud run jobs execute cardbot-poll --region
-europe-west1 --args=alembic,downgrade,0007 --wait`), poi `gcloud run jobs update cardbot-poll --region europe-west1
---image IMMAGINE-PRECEDENTE`. L'immagine precedente resta disponibile: il registro tiene le ultime 2
-(`deploy/artifact-cleanup.json`). Per tornare all'ultima versione: `--to-latest` al posto di `--to-revisions`.
+- **Migrazioni fallite (passo 3).** Il traffico non si è mai spostato e su Postgres le migrazioni sono in una
+  transazione: lo schema è rimasto quello di prima. Rimetti solo il job sull'immagine precedente:
+  `gcloud run jobs update cardbot-poll --region europe-west1 --image IMMAGINE-PRECEDENTE`.
+- **`/health` fallito (passo 5).** Il traffico è ancora sulla revisione precedente, ma lo schema è già migrato e il
+  job è sull'immagine nuova. Il servizio vecchio funziona con lo schema nuovo (le colonne nuove hanno valori
+  predefiniti), quindi puoi correggere e ripubblicare. Per tornare indietro del tutto, vedi il punto seguente.
+- **Problema scoperto dopo (traffico già sulla revisione nuova).** Nell'ordine:
+  1. traffico alla revisione precedente:
+     `gcloud run services update-traffic cardbot --region europe-west1 --to-revisions NOME-REVISIONE-PRECEDENTE=100`;
+  2. schema alla versione di prima, **finché il job è ancora sull'immagine nuova** (l'unica che conosce le
+     migrazioni nuove): ripristina il backup, oppure
+     `gcloud run jobs execute cardbot-poll --region europe-west1 --args=alembic,downgrade,0007 --wait`
+     (al posto di `0007` la versione annotata; i dati delle colonne tolte si perdono);
+  3. job sull'immagine precedente:
+     `gcloud run jobs update cardbot-poll --region europe-west1 --image IMMAGINE-PRECEDENTE`.
+
+  Se rimetti il job sull'immagine vecchia senza il passo 2, il controllo notturno si ferma («Can't locate
+  revision»): non conosce la versione dello schema. Il servizio vecchio invece continua a funzionare, ma il suo
+  `/health` risponde 503 (schema diverso dal suo). Per tornare all'ultima versione: `--to-latest`.
 
 ### Deploy automatico da GitHub (senza chiavi)
 
 `.github/workflows/deploy.yml` pubblica quando una modifica entra in `main`: prima pytest (SQLite e Postgres), build
-dell'app e test smoke con Playwright (`tests.yml`), poi immagine, servizio, controllo di `/health` e job. Se un
-passo fallisce non si pubblica nulla. GitHub non ha chiavi di Google: chiede ogni volta un token temporaneo con
-Workload Identity Federation, accettato solo dal branch `main` di questo repository.
+dell'app e test smoke con Playwright (`tests.yml`), poi i passi di «Ordine del deploy». Se un passo fallisce il
+traffico resta sulla revisione precedente. GitHub non ha chiavi di Google: chiede ogni volta un token temporaneo con
+Workload Identity Federation, accettato solo dal branch `main` del repository `Narcosasso/newsBot`, controllato sia
+per nome sia per ID numerico (un repository omonimo creato da altri non passa).
 
-Configurazione, una volta sola, in Cloud Shell (dopo almeno un `./deploy/gcp.sh deploy`):
+Configurazione, una volta sola, in Cloud Shell (dopo almeno un `./deploy/gcp.sh deploy`). Il nome va scritto con le
+maiuscole esatte:
 
 ```bash
-PROJECT_ID=cardbot-123456 GITHUB_REPO=proprietario/repo ./deploy/github-wif.sh
+PROJECT_ID=cardbot-123456 GITHUB_REPO=Narcosasso/newsBot GITHUB_REPO_ID=1222941256 ./deploy/github-wif.sh
 ```
 
 Crea il service account `cardbot-deployer` con i soli permessi per pubblicare: scrivere immagini nel repository
-`cloud-run-source-deploy`, aggiornare il servizio `cardbot` e il job `cardbot-poll`, farli girare come
-`cardbot-runtime`. Nessun accesso a segreti, database o altre risorse del progetto. Alla fine stampa le 4 variabili
-da creare su GitHub (*Settings > Secrets and variables > Actions > Variables*: `GCP_PROJECT_ID`, `GCP_REGION`,
-`GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`; non sono segreti) e l'ambiente `production` (con *Required reviewers* se vuoi
-approvare ogni pubblicazione). Variabili d'ambiente, segreti e impostazioni del servizio restano quelli messi da
-`gcp.sh`: il workflow cambia solo l'immagine. Si può lanciare anche a mano (*Actions > Deploy > Run workflow*).
+`cloud-run-source-deploy`, aggiornare il servizio `cardbot` e il job `cardbot-poll` e avviare il job con gli
+argomenti delle migrazioni, farli girare come `cardbot-runtime`. Nessun accesso a segreti, database o altre risorse
+del progetto. Alla fine stampa le 4 variabili da creare su GitHub (*Settings > Secrets and variables > Actions >
+Variables*: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`; non sono segreti) e l'ambiente
+`production` (con *Required reviewers* se vuoi approvare ogni pubblicazione). Variabili d'ambiente, segreti e
+impostazioni del servizio restano quelli messi da `gcp.sh`: il workflow cambia solo l'immagine. Si può lanciare
+anche a mano (*Actions > Deploy > Run workflow*). Si può rilanciare: aggiorna condizione e permessi.
 
 ### Costi attesi (quote verificate a novembre 2026, ricontrolla le pagine ufficiali)
 
@@ -676,8 +709,9 @@ approvare ogni pubblicazione). Variabili d'ambiente, segreti e impostazioni del 
 
 ### Database e migrazioni
 
-Lo schema è gestito da **Alembic** (`migrations/`). Il container esegue `alembic upgrade head` a ogni avvio; in
-locale con SQLite le tabelle si creano da sole. Se cambi i modelli in `cardbot/db.py`:
+Lo schema è gestito da **Alembic** (`migrations/`). In produzione le migrazioni le esegue il deploy, prima di dare
+il traffico alla revisione nuova (vedi «Ordine del deploy»); il job notturno le riapplica prima di partire e
+`/health` risponde 503 se lo schema non è alla versione del codice. In locale con SQLite le tabelle si creano da sole. Se cambi i modelli in `cardbot/db.py`:
 
 ```bash
 alembic revision --autogenerate -m "descrizione"

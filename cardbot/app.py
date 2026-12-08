@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session, sessionmaker
 
 from cardbot.bot.engine import Engine, Incoming
@@ -22,6 +23,7 @@ from cardbot.push import PushSender
 from cardbot.recognition.matcher import CardMatcher
 from cardbot.recognition.quota import QuotaReader
 from cardbot.recognition.readers import make_reader
+from cardbot.schema import SchemaCheck
 from cardbot.whatsapp.client import WhatsAppClient
 from cardbot.whatsapp.webhook import InboundEvent, parse_events, verify_signature
 
@@ -82,7 +84,7 @@ async def process_event(c: Container, ev: InboundEvent) -> None:
 
 def create_app(container: Container | None = None) -> FastAPI:
     app = FastAPI(title="cardbot")
-    state: dict[str, Container] = {}
+    state: dict[str, Any] = {}
 
     def get() -> Container:
         if "c" not in state:
@@ -90,10 +92,16 @@ def create_app(container: Container | None = None) -> FastAPI:
         return state["c"]
 
     # Su Cloud Run i percorsi che finiscono con "z" (es. /healthz) sono riservati da Google: si usa /health.
+    # 503 se il database non è alla versione delle migrazioni del codice (o non risponde): il deploy lo controlla
+    # sulla revisione nuova prima di darle il traffico.
     @app.get("/health")
     @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+    async def healthz() -> JSONResponse:
+        c = get()
+        if "schema" not in state:
+            state["schema"] = SchemaCheck(c.sessions.kw["bind"])
+        ok, detail = await run_in_threadpool(state["schema"].status)
+        return JSONResponse({"status": "ok" if ok else "unavailable", **detail}, status_code=200 if ok else 503)
 
     @app.get("/webhook")
     async def verify(mode: str = Query("", alias="hub.mode"), token: str = Query("", alias="hub.verify_token"),

@@ -113,20 +113,48 @@ cmd_deploy() {
   done
   secrets_flag="${secrets_flag%,}"   # es. WHATSAPP_TOKEN=WHATSAPP_TOKEN:latest,…
 
+  # Ordine (come il deploy da GitHub): immagine e revisione nuova senza traffico → job sull'immagine nuova →
+  # migrazioni (bloccanti) → /health della revisione nuova → traffico. Il servizio non migra all'avvio.
   # Webhook: pubblico (Meta deve raggiungerlo; ogni richiesta è verificata con la firma X-Hub-Signature-256).
   # CPU sempre allocata: la foto si elabora dopo aver risposto 200 a Meta. Scala a zero quando non lo usi.
   # --cpu-boost: più CPU durante l'avvio, così l'app si apre prima dopo una pausa.
-  gc run deploy "$SERVICE" --source . --region "$REGION" \
+  local first=1 traffic_flag=() revision url
+  if gc run services describe "$SERVICE" --region "$REGION" >/dev/null 2>&1; then
+    first=0
+    traffic_flag=(--no-traffic --tag candidata)
+  fi
+  gc run deploy "$SERVICE" --source . --region "$REGION" "${traffic_flag[@]}" \
     --service-account "$RUNTIME_SA" --allow-unauthenticated \
     --no-cpu-throttling --cpu-boost --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --timeout 120 \
     --env-vars-file "$envfile" --set-secrets "$secrets_flag"
+  revision="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.latestCreatedRevisionName)')"
 
   # Il job usa la stessa immagine appena costruita.
-  image="$(gc run services describe "$SERVICE" --region "$REGION" \
-    --format 'value(spec.template.spec.containers[0].image)')"
+  image="$(gc run revisions describe "$revision" --region "$REGION" --format 'value(spec.containers[0].image)')"
   gc run jobs deploy "$JOB" --image "$image" --region "$REGION" --args job \
     --service-account "$RUNTIME_SA" --cpu 1 --memory 1Gi --task-timeout 15m --max-retries 1 \
     --env-vars-file "$envfile" --set-secrets "$secrets_flag"
+
+  if ! gc run jobs execute "$JOB" --region "$REGION" --args=alembic,upgrade,head --wait; then
+    echo "Migrazioni fallite: il traffico resta sulla revisione precedente (README, «Tornare indietro»)." >&2
+    rm -f "$envfile"; exit 1
+  fi
+
+  if [ "$first" = 0 ]; then
+    url="$(gc run services describe "$SERVICE" --region "$REGION" --format json \
+      | python3 -c 'import json,sys; print(next(t["url"] for t in json.load(sys.stdin)["status"]["traffic"] if t.get("tag") == "candidata"))')"
+    local ok=0
+    for _ in 1 2 3 4 5 6; do
+      if curl -fsS "$url/health"; then ok=1; break; fi
+      sleep 10
+    done
+    echo
+    if [ "$ok" != 1 ]; then
+      echo "La revisione $revision non risponde su /health: il traffico resta sulla precedente." >&2
+      rm -f "$envfile"; exit 1
+    fi
+    gc run services update-traffic "$SERVICE" --region "$REGION" --to-revisions "$revision=100"
+  fi
   rm -f "$envfile"
   # Tiene solo le ultime 2 immagini nel repository creato da "run deploy --source" (quota gratuita: 0,5 GB).
   gc artifacts repositories set-cleanup-policies cloud-run-source-deploy --location "$REGION" \

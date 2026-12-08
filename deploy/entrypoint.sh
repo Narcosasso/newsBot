@@ -1,21 +1,22 @@
 #!/bin/sh
-# Avvio del container: applica le migrazioni del database, poi avvia il webhook o il job.
+# Avvio del container: webhook (predefinito), job del controllo prezzi, oppure un comando qualsiasi.
+#
+# Il servizio web NON applica migrazioni: le esegue il deploy prima di dare il traffico alla revisione nuova
+#   gcloud run jobs execute cardbot-poll --args=alembic,upgrade,head --wait
+# e /health risponde 503 finché il database non è alla versione del codice.
 set -e
 
 case "${1:-web}" in
   web)
-    # Le migrazioni girano mentre il server parte: aprendo l'app dopo una pausa non si aspetta anche
-    # il loro avvio (Python + risveglio del database). Se ce n'è una nuova, si applica in pochi secondi.
-    (alembic upgrade head || echo "ATTENZIONE: migrazioni del database non applicate" >&2) &
     exec uvicorn cardbot.app:app --host 0.0.0.0 --port "${PORT:-8080}" --proxy-headers --forwarded-allow-ips "*"
     ;;
   job)
+    # Controllo notturno: se lo schema non è aggiornato si ferma qui (bloccante), senza lavorare su uno schema vecchio.
     shift
     alembic upgrade head
     exec python -m cardbot.jobs.poll "$@"
     ;;
   *)
-    alembic upgrade head
-    exec "$@"
+    exec "$@"   # es. alembic upgrade head, alembic downgrade 0007, python -m cardbot.images ...
     ;;
 esac

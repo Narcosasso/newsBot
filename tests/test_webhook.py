@@ -94,5 +94,5 @@ def test_parse_events_kinds():
 
 def test_health_endpoints(client):
     c, _ = client
-    assert c.get("/health").json() == {"status": "ok"}  # usato su Cloud Run (/healthz lì è riservato)
+    assert c.get("/health").json()["status"] == "ok"  # usato su Cloud Run (/healthz lì è riservato)
     assert c.get("/healthz").status_code == 200

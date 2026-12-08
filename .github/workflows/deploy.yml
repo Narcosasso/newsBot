@@ -3,6 +3,7 @@ name: Deploy
 # Pubblica su Cloud Run quando una modifica entra in main, solo se pytest, build e test smoke passano.
 # Nessuna chiave: GitHub ottiene un token temporaneo da Google con Workload Identity Federation.
 # Configurazione una tantum: deploy/github-wif.sh (stampa le variabili da impostare su GitHub).
+# Se fallisce a metà: README, «Backup, ripristino e tornare indietro».
 on:
   push:
     branches: [main]
@@ -50,21 +51,37 @@ jobs:
           docker build -t "$IMAGE" .
           docker push "$IMAGE"
 
-      - name: Servizio (variabili, segreti e impostazioni restano quelli attuali)
-        run: |
-          gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" --quiet
-          gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
-            --format 'value(status.latestReadyRevisionName)'
+      # Ordine: job → migrazioni → servizio senza traffico → /health della revisione nuova → traffico.
+      # Se un passo fallisce il deploy si ferma e il traffico resta sulla revisione precedente.
+      - name: 1. Job sull'immagine nuova
+        run: gcloud run jobs update "$JOB" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" --quiet
 
-      - name: Controllo che l'app risponda
+      - name: 2. Migrazioni del database (bloccante)
         run: |
-          URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format 'value(status.url)')"
+          gcloud run jobs execute "$JOB" --project "$PROJECT_ID" --region "$REGION" \
+            --args=alembic,upgrade,head --wait
+
+      - name: 3. Servizio, revisione nuova senza traffico
+        run: |
+          gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
+            --no-traffic --tag candidata --quiet
+          REVISION="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+            --format 'value(status.latestCreatedRevisionName)')"
+          echo "REVISION=$REVISION" >> "$GITHUB_ENV"
+          echo "Revisione nuova: $REVISION"
+
+      - name: 4. Controllo /health sulla revisione nuova (schema alla versione del codice)
+        run: |
+          URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+            --format json | jq -r '.status.traffic[] | select(.tag == "candidata") | .url')"
           for i in 1 2 3 4 5 6; do
-            curl -fsS "$URL/health" && exit 0
+            if curl -fsS "$URL/health"; then exit 0; fi
             sleep 10
           done
-          echo "Il servizio non risponde: torna alla revisione precedente (README, «Tornare indietro»)." >&2
+          echo "La revisione $REVISION non risponde o lo schema non è aggiornato: il traffico resta sulla precedente." >&2
           exit 1
 
-      - name: Job del controllo prezzi (stessa immagine)
-        run: gcloud run jobs update "$JOB" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" --quiet
+      - name: 5. Traffico alla revisione nuova
+        run: |
+          gcloud run services update-traffic "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+            --to-revisions "$REVISION=100" --quiet
