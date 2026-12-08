@@ -1,7 +1,7 @@
 """Server per i test smoke dell'interfaccia (web/e2e): l'app vera con il catalogo finto delle fixture.
 
 Nessuna richiesta esterna: catalogo dai file in tests/fixtures/tcgdex, niente Scrydex né pokemontcg.io, cambio e PSA finti.
-Database in memoria con una piccola collezione: carte con e senza foto, con e senza prezzo, nome accentato.
+Database SQLite in un file temporaneo con una piccola collezione: carte con e senza foto, con e senza prezzo, nome accentato.
 
     python -m tests.e2e_server            # porta 8765 (E2E_PORT per cambiarla), serve web/dist
 """
@@ -9,6 +9,7 @@ Database in memoria con una piccola collezione: carte con e senza foto, con e se
 from __future__ import annotations
 
 import os
+import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -76,8 +77,11 @@ def seed(sessions) -> None:
 
 
 def build_app():
-    settings = Settings(app_pin=PIN, allowed_wa_ids=OWNER, database_url="sqlite://", web_dist=str(WEB_DIST))
-    sessions = make_session_factory(make_engine("sqlite://"))
+    # File temporaneo, non ":memory:": con il database in memoria tutte le richieste parallele dei test condividono
+    # un'unica connessione SQLite, che sotto carico dà errori ("bad parameter or other API misuse").
+    url = f"sqlite:///{tempfile.mkdtemp(prefix='pokevault-e2e-')}/e2e.db"
+    settings = Settings(app_pin=PIN, allowed_wa_ids=OWNER, database_url=url, web_dist=str(WEB_DIST))
+    sessions = make_session_factory(make_engine(url))
     seed(sessions)
     images.resolver.check = _no_scrydex
     images.resolver.pokemontcg = _no_ptcg
