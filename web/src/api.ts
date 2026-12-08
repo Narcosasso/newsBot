@@ -131,10 +131,11 @@ export type CollectionSummary = CollectionTotals & { id: number; name: string; k
   show_values?: boolean };
 export type CollectionDetail = CollectionSummary & {
   kind: string; visibility: string; show_values: boolean;
-  /** Le carte di oggi ai prezzi di ogni giorno; history_excluded = carte senza prezzo in qualche giorno. */
-  history: { day: string; value: number }[];
-  history_excluded: number;
-  history_excluded_value: number;
+  /** Le carte di oggi ai prezzi di ogni giorno; l'ultimo punto è il valore attuale. Prima del primo prezzo noto
+   *  di una carta vale quel prezzo: i giorni così sono "estimated". */
+  history: { day: string; value: number; estimated?: boolean }[];
+  history_estimated: number;
+  history_estimated_until: string | null;
   items: CollectionItem[];
   pending_prices: number;
 };

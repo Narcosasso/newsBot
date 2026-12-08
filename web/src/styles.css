@@ -504,3 +504,4 @@ img.card-img.loaded { animation: fade-in 0.25s ease; }
   .hero .card-img.big { max-height: calc(100dvh - 140px); }
   .card-main { min-width: 0; padding-top: 12px; }
 }
+.pchart .est { color: var(--gold); }

@@ -233,18 +233,20 @@ def collection_totals(items: list[CollectionItem]) -> dict[str, Any]:
 
 
 def value_history(session: Session, items: list[CollectionItem], since: date | None = None) -> dict[str, Any]:
-    """Andamento del valore delle carte che possiedi oggi, ai prezzi di ogni giorno dello storico (più oggi, col
-    prezzo attuale, se lo storico non arriva ancora a oggi).
+    """Andamento del valore delle carte che possiedi oggi, ai prezzi di ogni giorno dello storico.
 
-    Così aggiungere o togliere carte non sembra un guadagno o una perdita. Una carta che in uno dei giorni del
-    periodo non ha prezzo (o non ha un prodotto Cardmarket) è esclusa da tutto il periodo, per confrontare
-    sempre le stesse carte: "excluded" dice quante sono.
+    Così aggiungere o togliere carte non sembra un guadagno o una perdita. L'ultimo punto è oggi e usa il prezzo
+    attuale di ogni carta: coincide sempre con il valore mostrato in alto. Nei giorni in cui una carta non ha
+    ancora un prezzo si usa il suo primo prezzo noto (o l'ultimo, per un buco a metà): quei giorni sono segnati
+    "estimated" e "estimated_cards" dice quante carte sono stimate, fino a "estimated_until" escluso.
+    Le carte senza prezzo nemmeno oggi non contano, come nel valore in alto.
     """
-    with_product = [i for i in items if i.id_product]
-    pids = {i.id_product for i in with_product}
+    priced = [i for i in items if i.unit_price is not None]
+    now = today()
+    pids = {i.id_product for i in priced if i.id_product}
     rows: dict[tuple[int, date], dict[str, Any]] = {}
     if pids:
-        q = session.query(PriceHistory).filter(PriceHistory.id_product.in_(pids))
+        q = session.query(PriceHistory).filter(PriceHistory.id_product.in_(pids), PriceHistory.day < now)
         if since is not None:
             q = q.filter(PriceHistory.day >= since)
         for h in q.all():
@@ -252,24 +254,32 @@ def value_history(session: Session, items: list[CollectionItem], since: date | N
             entry = rows.setdefault((h.id_product, h.day), {})
             for k in CM_FIELDS:
                 entry[f"{k}{suffix}"] = getattr(h, k)
-    days = sorted({day for _, day in rows})
-    # Oggi, se il job non è ancora passato: il prezzo attuale di ogni carta (lo stesso del valore in alto).
-    live = not days or days[-1] < today()
-    included: list[tuple[CollectionItem, list[float]]] = []
-    for item in with_product:
-        prices = [market_price(rows.get((item.id_product, d)), item.variant, item.shared_product) for d in days]
-        if live:
-            prices.append(item.unit_price)
-        if prices and all(p is not None for p in prices):
-            included.append((item, prices))
-    if live:
-        days.append(today())
-    points = [{"day": d.isoformat(), "value": round(sum(p[n] * i.quantity for i, p in included), 2)}
-              for n, d in enumerate(days)] if included else []
-    kept = {id(i) for i, _ in included}
-    left_out = [i for i in items if id(i) not in kept]
-    return {"points": points, "included": len(included), "excluded": len(left_out),
-            "excluded_value": round(sum(i.unit_price * i.quantity for i in left_out if i.unit_price), 2)}
+    days = sorted({day for _, day in rows}) + [now]
+    totals = [0.0] * len(days)
+    estimated_day = [False] * len(days)
+    estimated_cards = 0
+    until: date | None = None
+    for item in priced:
+        real: list[float | None] = [
+            market_price(rows.get((item.id_product, d)), item.variant, item.shared_product) if item.id_product
+            else None for d in days[:-1]] + [item.unit_price]
+        first = next(p for p in real if p is not None)          # c'è sempre: oggi
+        last_known: float | None = None
+        guessed = False
+        for n, p in enumerate(real):
+            if p is None:
+                p = last_known if last_known is not None else first
+                estimated_day[n] = guessed = True
+                stop = next(d for d, r in zip(days[n:], real[n:]) if r is not None)
+                until = stop if until is None or stop > until else until
+            else:
+                last_known = p
+            totals[n] += p * item.quantity
+        estimated_cards += guessed
+    points = [{"day": d.isoformat(), "value": round(v, 2), "estimated": e}
+              for d, v, e in zip(days, totals, estimated_day)]
+    return {"points": points, "estimated_cards": estimated_cards,
+            "estimated_until": until.isoformat() if until else None}
 
 
 def record_value(session: Session, collection_id: int, day: date | None = None) -> None:

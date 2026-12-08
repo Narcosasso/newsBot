@@ -88,7 +88,20 @@ async def test_b1_missing_photos_are_searched_again(make_client, monkeypatch):
         assert s.get(CollectionItem, item_id).image == f"{BASE}/mep-105/small"
 
 
+def test_b1_missing_photo_report_counts_each_card_once():
+    from cardbot.jobs.images import report
+
+    rows = [CollectionItem(catalog_lang="en", card_id="mep-105", name="Mew", set_name="MEP", number_label="105"),
+            CollectionItem(catalog_lang="en", card_id="mep-105", name="Mew", set_name="MEP", number_label="105"),
+            CollectionItem(catalog_lang="ja", card_id="M5-050", name="カラマネロ", set_name="アビスアイ")]
+    text = report(rows)
+    assert text.splitlines()[0] == "Carte senza foto: 2 (3 righe di collezione)"
+    assert "Per espansione: MEP 1, アビスアイ 1" in text
+
+
 # --- B2: il grafico del valore contava le carte aggiunte come guadagno ---------------------------------------
+# Regola: le carte di oggi ai prezzi di ogni giorno; prima del primo prezzo noto di una carta vale quel prezzo
+# (giorni segnati come stimati); l'ultimo punto è oggi ed è uguale al valore mostrato in alto.
 
 def value_history(*a, **kw):
     from cardbot.collections.service import value_history
@@ -111,83 +124,104 @@ def history(s, pid, day, trend, holo_trend=None):
         s.add(PriceHistory(id_product=pid, fields="holo", day=day, trend=holo_trend))
 
 
+def priced(s, item_id, pid, unit_price):
+    item = s.get(CollectionItem, item_id)
+    item.id_product, item.unit_price = pid, unit_price
+
+
+D0 = date(2026, 11, 17)
+
+
 def test_b2_value_history_uses_todays_cards_at_each_days_prices(make_client, on_day):
     _, sessions = logged(make_client)
-    d0 = date(2026, 11, 17)
-    on_day(d0 + timedelta(days=2))
+    on_day(D0 + timedelta(days=3))
     a, _ = add(sessions, card_id="a-1", quantity=2, variant="normal")
     b, col_id = add(sessions, card_id="b-1", variant="normal")
     with sessions() as s:
-        for item_id, pid in ((a, 1), (b, 2)):
-            s.get(CollectionItem, item_id).id_product = pid
-        for i in range(3):  # la carta b è stata aggiunta l'ultimo giorno, ma il suo prezzo esiste da prima
-            history(s, 1, d0 + timedelta(days=i), 10.0)
-            history(s, 2, d0 + timedelta(days=i), 100.0 + i)
+        priced(s, a, 1, 10.0)
+        priced(s, b, 2, 103.0)
+        for i in range(3):  # la carta b è stata aggiunta per ultima, ma il suo prezzo esiste da prima
+            history(s, 1, D0 + timedelta(days=i), 10.0)
+            history(s, 2, D0 + timedelta(days=i), 100.0 + i)
         s.commit()
-        out = value_history(s, s.get(Collection, col_id).items)
-    assert [p["value"] for p in out["points"]] == [120.0, 121.0, 122.0]   # prima: 20 € → 122 € (+510%)
-    assert out["excluded"] == 0 and out["included"] == 2
+        col = s.get(Collection, col_id)
+        out = value_history(s, col.items)
+        assert [p["value"] for p in out["points"]] == [120.0, 121.0, 122.0, 123.0]   # prima: da 20 € a 123 €
+        assert out["points"][-1]["value"] == collection_totals(col.items)["value"]
+        assert out["estimated_cards"] == 0 and out["estimated_until"] is None
+        assert not any(p["estimated"] for p in out["points"])
 
 
-def test_b2_cards_without_a_price_on_some_day_are_left_out_of_the_whole_period(make_client, on_day):
+def test_b2_before_its_first_price_a_card_counts_at_that_price_and_is_flagged(make_client, on_day):
     _, sessions = logged(make_client)
-    d0 = date(2026, 11, 17)
-    on_day(d0 + timedelta(days=2))
+    on_day(D0 + timedelta(days=3))
     a, _ = add(sessions, card_id="a-1", variant="normal")
     b, _ = add(sessions, card_id="b-1", variant="normal")
-    c, col_id = add(sessions, card_id="c-1", variant="normal")     # senza prodotto Cardmarket
+    c, col_id = add(sessions, card_id="c-1", variant="normal")        # nessuno storico: solo il prezzo di oggi
+    d, _ = add(sessions, card_id="d-1", variant="normal")              # nessun prezzo: non conta, come in alto
     with sessions() as s:
-        s.get(CollectionItem, a).id_product, s.get(CollectionItem, b).id_product = 1, 2
+        priced(s, a, 1, 6.0)
+        priced(s, b, 2, 55.0)
+        priced(s, c, None, 300.0)
         for i in range(3):
-            history(s, 1, d0 + timedelta(days=i), 5.0)
-        history(s, 2, d0 + timedelta(days=2), 50.0)               # prezzo solo l'ultimo giorno
+            history(s, 1, D0 + timedelta(days=i), 5.0)
+        history(s, 2, D0 + timedelta(days=2), 50.0)                   # prezzo noto solo dal terzo giorno
         s.commit()
-        items = s.get(Collection, col_id).items
-        out = value_history(s, items)
-        assert [p["value"] for p in out["points"]] == [5.0, 5.0, 5.0]
-        assert out["excluded"] == 2 and out["included"] == 1
-        assert out["excluded_value"] == 0           # senza prezzo attuale non contano nemmeno qui
-        # Su un periodo più corto la carta b ha il prezzo ogni giorno: rientra.
-        short = value_history(s, items, since=d0 + timedelta(days=2))
-        assert [p["value"] for p in short["points"]] == [55.0] and short["excluded"] == 1
+        col = s.get(Collection, col_id)
+        out = value_history(s, col.items)
+        assert [p["value"] for p in out["points"]] == [355.0, 355.0, 355.0, 361.0]
+        assert [p["estimated"] for p in out["points"]] == [True, True, True, False]
+        assert out["estimated_cards"] == 2
+        assert out["estimated_until"] == (D0 + timedelta(days=3)).isoformat()   # la c è stimata fino a oggi
+        assert out["points"][-1]["value"] == collection_totals(col.items)["value"]
+        # Senza la carta c (solo oggi) la stima finisce quando arriva il primo prezzo della b.
+        b_only = value_history(s, [i for i in col.items if i.card_id != "c-1"])
+        assert b_only["estimated_until"] == (D0 + timedelta(days=2)).isoformat()
+        assert [p["estimated"] for p in b_only["points"]] == [True, True, False, False]
+
+
+def test_b2_a_gap_in_the_middle_uses_the_last_known_price(make_client, on_day):
+    _, sessions = logged(make_client)
+    on_day(D0 + timedelta(days=3))
+    a, _ = add(sessions, card_id="a-1", variant="normal")
+    b, col_id = add(sessions, card_id="b-1", variant="normal")
+    with sessions() as s:
+        priced(s, a, 1, 1.0)
+        priced(s, b, 2, 9.0)
+        for i in range(3):
+            history(s, 1, D0 + timedelta(days=i), 1.0)
+        history(s, 2, D0, 7.0)
+        history(s, 2, D0 + timedelta(days=2), 8.0)                    # manca il secondo giorno
+        s.commit()
+        out = value_history(s, s.get(Collection, col_id).items)
+    assert [p["value"] for p in out["points"]] == [8.0, 8.0, 9.0, 10.0]
+    assert [p["estimated"] for p in out["points"]] == [False, True, False, False]
 
 
 def test_b2_reverse_cards_use_the_holo_fields_like_the_current_price(make_client, on_day):
     _, sessions = logged(make_client)
-    on_day(date(2026, 11, 17))
+    on_day(D0 + timedelta(days=1))
     item_id, col_id = add(sessions, card_id="r-1", variant="reverse")
     with sessions() as s:
-        s.get(CollectionItem, item_id).id_product = 7
-        history(s, 7, date(2026, 11, 17), 1.0, holo_trend=4.0)
+        priced(s, item_id, 7, 4.5)
+        history(s, 7, D0, 1.0, holo_trend=4.0)
         s.commit()
         assert value_history(s, s.get(Collection, col_id).items)["points"][0]["value"] == 4.0
 
 
-def test_b2_collection_api_returns_the_basket_history(make_client, on_day):
+def test_b2_collection_api_returns_the_history_ending_at_the_total(make_client, on_day):
     client, sessions = logged(make_client)
-    on_day(date(2026, 11, 18))
+    on_day(D0 + timedelta(days=2))
     item_id, col_id = add(sessions, card_id="a-1", variant="normal", quantity=3)
     with sessions() as s:
-        s.get(CollectionItem, item_id).id_product = 1
-        history(s, 1, date(2026, 11, 17), 2.0)
-        history(s, 1, date(2026, 11, 18), 3.0)
+        priced(s, item_id, 1, 4.0)
+        history(s, 1, D0, 2.0)
+        history(s, 1, D0 + timedelta(days=1), 3.0)
         s.commit()
     data = client.get(f"/api/collections/{col_id}").json()
-    assert [p["value"] for p in data["history"]] == [6.0, 9.0]
-    assert data["history_excluded"] == 0 and data["history_excluded_value"] == 0
-
-
-def test_b2_today_uses_the_current_price_until_the_job_runs(make_client, on_day):
-    _, sessions = logged(make_client)
-    on_day(date(2026, 11, 19))
-    item_id, col_id = add(sessions, card_id="a-1", variant="normal", quantity=2)
-    with sessions() as s:
-        item = s.get(CollectionItem, item_id)
-        item.id_product, item.unit_price = 1, 4.0
-        history(s, 1, date(2026, 11, 18), 3.0)
-        s.commit()
-        out = value_history(s, s.get(Collection, col_id).items)
-    assert out["points"] == [{"day": "2026-11-18", "value": 6.0}, {"day": "2026-11-19", "value": 8.0}]
+    assert [p["value"] for p in data["history"]] == [6.0, 9.0, 12.0]
+    assert data["history"][-1]["value"] == data["value"]
+    assert data["history_estimated"] == 0 and data["history_estimated_until"] is None
 
 
 # --- B3: "154/128" (solo numero e totale) non trovava niente ------------------------------------------------
@@ -208,6 +242,7 @@ def test_b6_export_csv(make_client):
     with sessions() as s:
         item = s.get(CollectionItem, a)
         item.unit_price, item.number_label, item.set_id = 305.81, "199/165", "sv03.5"
+        item.rarity = "Special illustration rare"
         s.commit()
     r = client.get(f"/api/collections/{col_id}/export.csv")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
@@ -221,6 +256,21 @@ def test_b6_export_csv(make_client):
     assert (cz["Numero"], cz["Totale set"], cz["Quantità"]) == ("199", "165", "2")   # niente "199/165" (Excel → data)
     assert cz["Prezzo unitario (€)"] == "305,81" and cz["Valore (€)"] == "611,62"
     assert by_name["Flabébé"]["Prezzo unitario (€)"] == ""            # senza prezzo: vuoto, non 0
+    assert cz["Rarità"] == "Rara illustrazione speciale"
+
+
+def test_rarity_table_matches_the_app():
+    import json
+    import re
+    from pathlib import Path
+
+    from cardbot.rarity import RARITY_IT, rarity_it
+
+    ts = (Path(__file__).parents[1] / "web/src/format.ts").read_text(encoding="utf-8")
+    body = re.search(r"const RARITY_IT[^{]*\{(.*?)\};", ts, re.S).group(1)
+    assert json.loads("{" + body.strip().rstrip(",") + "}") == RARITY_IT
+    assert rarity_it("Illustration rare") == "Rara illustrazione" and rarity_it("weird new") == "Weird new"
+    assert rarity_it(None) == ""
 
 
 def test_b6_export_is_only_for_the_owner(make_client):
@@ -246,6 +296,31 @@ async def test_b7_catalog_allows_a_short_burst(monkeypatch):
     waits.clear()
     await asyncio.gather(*(cat.get_series("en", f"t{i}") for i in range(30)))
     assert sum(waits) >= 2.0         # finito lo slancio, il limite di 5 al secondo resta
+
+
+def test_b7_sets_are_read_from_the_saved_copy_warmed_by_the_job(make_client, catalog):
+    from cardbot.web.browse import warm_series
+
+    client, sessions = logged(make_client)
+    assert asyncio.run(warm_series(sessions, catalog, ("en",))) == 1
+    catalog.calls.clear()
+    data = client.get("/api/sets?lang=en").json()
+    assert data["series"] and catalog.calls == []                    # nessuna richiesta al catalogo
+
+
+def test_b7_first_open_without_a_copy_saves_it_and_a_stale_copy_is_refreshed_in_background(make_client, catalog):
+    from cardbot.db import JobState, utcnow
+
+    client, sessions = logged(make_client)
+    first = client.get("/api/sets?lang=en").json()
+    assert any(c.startswith("en/series/") for c in catalog.calls)
+    catalog.calls.clear()
+    assert client.get("/api/sets?lang=en").json() == first and catalog.calls == []
+    with sessions() as s:                                            # copia di due giorni fa
+        s.get(JobState, "catalog_series:en").updated_at = utcnow() - timedelta(days=2)
+        s.commit()
+    assert client.get("/api/sets?lang=en").json()["series"] == first["series"]   # risponde subito con la copia
+    assert any(c.startswith("en/series/") for c in catalog.calls)    # e la rinfresca dopo
 
 
 # --- prezzi e valori (logica di base) -----------------------------------------------------------------------

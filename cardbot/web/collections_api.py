@@ -22,6 +22,7 @@ from cardbot.collections.service import (
 from cardbot.accounts import wishlist_of
 from cardbot.db import Collection, CollectionItem, CollectionValue, User
 from cardbot.langs import LANGS, NAMES_IT
+from cardbot.rarity import rarity_it
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 VARIANTS = ("normal", "holo", "reverse")
@@ -88,7 +89,7 @@ def export_csv(col: Collection) -> str:
             NAMES_IT.get(i.lang, "Qualsiasi" if i.lang == "any" else i.lang), i.variant_label or VARIANT_IT.get(i.variant, i.variant),
             i.quantity, _it_number(i.unit_price),
             _it_number(i.unit_price * i.quantity if i.unit_price is not None else None),
-            i.rarity or "", "sì" if i.needs_review else "", i.added_at.date().isoformat() if i.added_at else "",
+            rarity_it(i.rarity), "sì" if i.needs_review else "", i.added_at.date().isoformat() if i.added_at else "",
             i.card_id,
         ])
     return out.getvalue()
@@ -147,8 +148,8 @@ def add_collection_routes(router: APIRouter, current_user: Callable, db: Callabl
         items = sorted(col.items, key=lambda i: -(i.unit_price or 0) * i.quantity)
         return {"id": col.id, "name": col.name, "kind": col.kind, "visibility": col.visibility,
                 "show_values": col.show_values, **collection_totals(col.items),
-                "history": history["points"], "history_excluded": history["excluded"],
-                "history_excluded_value": history["excluded_value"],
+                "history": history["points"], "history_estimated": history["estimated_cards"],
+                "history_estimated_until": history["estimated_until"],
                 "items": [item_json(i) for i in items],
                 "pending_prices": sum(1 for i in col.items if i.price_updated_at is None)}
 

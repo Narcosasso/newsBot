@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, cached, type ChecklistResult, type CollectionDetail, type CollectionItem, type CollectionSummary, type ImportReport } from "../api";
-import { CATALOG_BADGE, date, LANG_CHIPS, pct, plural, price, trendClass } from "../format";
+import { CATALOG_BADGE, date, dayMonth, LANG_CHIPS, pct, plural, price, trendClass } from "../format";
 import { openCard } from "../nav";
 import { CardImage, Header, Icon, SortBar, type SortOption, Spinner, sortBy } from "../ui";
 import { ChecklistImport, ImportChooser } from "./ImportList";
@@ -213,12 +213,11 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
             <span class={`trend ${trendClass(change)}`}>{pct(change)} <small>dal {date(first.day)}</small></span>
           )}
         </div>
-        <PriceChart points={data.history.map((h) => ({ day: h.day, value: h.value }))} height={90} />
+        <PriceChart points={data.history} height={90} />
         {data.history.length > 1 && (
-          <p class="value-note">Andamento delle carte che hai oggi, ai prezzi di ogni giorno.
-            {data.history_excluded > 0 && <> {plural(data.history_excluded, "carta esclusa", "carte escluse")}
-              {data.history_excluded_value > 0 ? ` (${price(data.history_excluded_value)} di valore attuale)` : ""}: senza prezzo
-              in qualche giorno del periodo.</>}
+          <p class="value-note">Le carte che hai oggi, ai prezzi di ogni giorno.
+            {data.history_estimated > 0 && data.history_estimated_until && <> {plural(data.history_estimated, "carta", "carte")} con
+              prezzo stimato prima del {dayMonth(data.history_estimated_until)} (vale il primo prezzo noto).</>}
           </p>
         )}
         {data.pending_prices > 0 && <p class="value-note"><span class="dot" /> Aggiorno i prezzi di {plural(data.pending_prices, "carta", "carte")}…</p>}

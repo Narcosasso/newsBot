@@ -198,6 +198,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Foto ritrovate per carte che non l'avevano: {found}")
         except Exception as exc:  # non deve far fallire il job dei prezzi
             log.warning("Controllo delle foto non riuscito: %s", exc)
+        try:
+            from cardbot.web.browse import warm_series
+            warmed = asyncio.run(warm_series(sessions, TCGdexCatalog(s.tcgdex_base_url, s.tcgdex_max_rps)))
+            print(f"Elenco espansioni salvato per {warmed} cataloghi")
+        except Exception as exc:  # non deve far fallire il job dei prezzi
+            log.warning("Elenco espansioni non salvato: %s", exc)
     return 1 if report.sending and report.sending.failed else 0
 
 

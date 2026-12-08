@@ -33,6 +33,12 @@ export function date(value: string | null | undefined, withTime = false): string
   });
 }
 
+/** "2026-11-19" -> "19/11" */
+export function dayMonth(value: string): string {
+  const [, m, d] = value.split("-");
+  return `${d}/${m}`;
+}
+
 export const LANG_CHIPS = [
   { code: "it", label: "ITA", flag: "🇮🇹" },
   { code: "en", label: "ENG", flag: "🇬🇧" },

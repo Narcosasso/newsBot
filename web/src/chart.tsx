@@ -3,7 +3,7 @@ import { date, price } from "./format";
 
 /** Grafico dei prezzi nel tempo: area, minimo e massimo, date agli estremi; toccando mostra giorno e valore. */
 export function PriceChart({ points, currency = "EUR", height = 120 }: {
-  points: { day: string; value: number }[]; currency?: string; height?: number;
+  points: { day: string; value: number; estimated?: boolean }[]; currency?: string; height?: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -29,7 +29,7 @@ export function PriceChart({ points, currency = "EUR", height = 120 }: {
     <div class="pchart" ref={box} onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)}>
       <div class="pchart-head">
         <b>{price(points[sel].value, currency)}</b>
-        <span class="muted">{date(points[sel].day)}</span>
+        <span class="muted">{points[sel].estimated && <span class="est">in parte stimato · </span>}{date(points[sel].day)}</span>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{ height: `${h}px` }} aria-hidden="true">
         <defs>

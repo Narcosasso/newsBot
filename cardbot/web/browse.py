@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections import defaultdict
+from datetime import timedelta, timezone
 from functools import lru_cache
 from importlib import resources
 from typing import Any, Callable
@@ -13,12 +15,76 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from cardbot import images
+from cardbot.catalog.base import Catalog
 from cardbot.collections.service import refresh_items
-from cardbot.db import Collection, CollectionItem, User
+from cardbot.db import Collection, CollectionItem, JobState, User, utcnow
 from cardbot.web.search import ZH, fill_missing_images, summary
 
+log = logging.getLogger(__name__)
 CATALOGS = {"en": "en", "ja": "ja", "zh": ZH, ZH: ZH}
 HIDDEN_SERIES = {"tcgp"}  # Pokémon TCG Pocket: solo digitale
+SERIES_FRESH = timedelta(hours=26)   # il job la rifà ogni notte; più vecchia si riaggiorna in sottofondo
+
+
+async def build_series(catalog: Catalog, cl: str) -> list[dict[str, Any]]:
+    """Serie con i loro set (solo dati del catalogo, senza le carte possedute): una richiesta per serie."""
+    series = [s for s in await catalog.list_series(cl) if s.get("id") not in HIDDEN_SERIES]
+    details = await asyncio.gather(*(catalog.get_series(cl, s["id"]) for s in series))
+    out = []
+    for s, d in zip(series, details):
+        sets = [{"id": x["id"], "name": x.get("name", x["id"]),
+                 "logo": _logo(x.get("logo")) or images.logo_url(x["id"], cl),
+                 "symbol": _logo(x.get("symbol")), "total": (x.get("cardCount") or {}).get("total"),
+                 "official": (x.get("cardCount") or {}).get("official")}
+                for x in reversed((d or {}).get("sets") or [])]
+        if sets:
+            out.append({"id": s["id"], "name": s.get("name", s["id"]), "logo": _logo(s.get("logo")),
+                        "release_date": (d or {}).get("releaseDate"), "sets": sets})
+    # Dalla serie più recente; "Varie" (promo e speciali) in fondo.
+    out.sort(key=lambda s: (s["id"] == "misc", -(int((s["release_date"] or "0")[:4] or 0))))
+    return out
+
+
+def _series_key(cl: str) -> str:
+    return f"catalog_series:{cl}"
+
+
+def load_series(session: Session, cl: str) -> tuple[list[dict[str, Any]] | None, bool]:
+    """Copia salvata dell'elenco delle espansioni e se è ancora fresca."""
+    row = session.get(JobState, _series_key(cl))
+    if row is None or not (row.value or {}).get("series"):
+        return None, False
+    updated = row.updated_at
+    if updated is not None and updated.tzinfo is None:   # SQLite non conserva il fuso
+        updated = updated.replace(tzinfo=timezone.utc)
+    return row.value["series"], updated is not None and utcnow() - updated < SERIES_FRESH
+
+
+def save_series(session: Session, cl: str, series: list[dict[str, Any]]) -> None:
+    row = session.get(JobState, _series_key(cl))
+    if row is None:
+        row = JobState(key=_series_key(cl))
+        session.add(row)
+    row.value = {"series": series}
+    row.updated_at = utcnow()
+
+
+async def warm_series(sessions, catalog: Catalog, langs: tuple[str, ...] = ("en", "ja", ZH)) -> int:
+    """Rilegge dal catalogo e salva l'elenco delle espansioni (job notturno e aggiornamento in sottofondo):
+    chi apre Espansioni lo legge dal database, senza aspettare le richieste al catalogo."""
+    done = 0
+    for cl in langs:
+        try:
+            series = await build_series(catalog, cl)
+        except Exception as exc:  # il catalogo non risponde: resta la copia di prima
+            log.warning("Elenco espansioni %s non aggiornato: %s", cl, exc)
+            continue
+        if series:
+            with sessions() as session:
+                save_series(session, cl, series)
+                session.commit()
+            done += 1
+    return done
 
 
 @lru_cache(maxsize=1)
@@ -48,27 +114,21 @@ def _logo(base: str | None) -> str | None:
 def add_browse_routes(router: APIRouter, current_user: Callable, db: Callable, container: Callable) -> None:
 
     @router.get("/sets")
-    async def list_sets(lang: str = "en", user: User = Depends(current_user), session: Session = Depends(db),
-                        c=Depends(container)) -> dict[str, Any]:
+    async def list_sets(tasks: BackgroundTasks, lang: str = "en", user: User = Depends(current_user),
+                        session: Session = Depends(db), c=Depends(container)) -> dict[str, Any]:
         cl = CATALOGS.get(lang, "en")
-        series = [s for s in await c.catalog.list_series(cl) if s.get("id") not in HIDDEN_SERIES]
-        details = await asyncio.gather(*(c.catalog.get_series(cl, s["id"]) for s in series))
+        series, fresh = load_series(session, cl)
+        if series is None:   # prima volta in assoluto: dal catalogo, poi resta salvata
+            series = await build_series(c.catalog, cl)
+            save_series(session, cl, series)
+            session.commit()
+        elif not fresh:
+            tasks.add_task(warm_series, c.sessions, c.catalog, (cl,))
         owned: dict[str, set[str]] = defaultdict(set)
         for i in owned_items(session, user):
             if i.catalog_lang == cl and i.set_id:
                 owned[i.set_id].add(i.card_id)
-        out = []
-        for s, d in zip(series, details):
-            sets = [{"id": x["id"], "name": x.get("name", x["id"]),
-                     "logo": _logo(x.get("logo")) or images.logo_url(x["id"], cl),
-                     "symbol": _logo(x.get("symbol")), "total": (x.get("cardCount") or {}).get("total"),
-                     "official": (x.get("cardCount") or {}).get("official"), "owned": len(owned.get(x["id"], ()))}
-                    for x in reversed((d or {}).get("sets") or [])]
-            if sets:
-                out.append({"id": s["id"], "name": s.get("name", s["id"]), "logo": _logo(s.get("logo")),
-                            "release_date": (d or {}).get("releaseDate"), "sets": sets})
-        # Dalla serie più recente; "Varie" (promo e speciali) in fondo.
-        out.sort(key=lambda s: (s["id"] == "misc", -(int((s["release_date"] or "0")[:4] or 0))))
+        out = [{**s, "sets": [{**x, "owned": len(owned.get(x["id"], ()))} for x in s["sets"]]} for s in series]
         return {"series": out, "owned_sets": sum(1 for v in owned.values() if v)}
 
     @router.get("/sets/{lang}/{set_id}")
