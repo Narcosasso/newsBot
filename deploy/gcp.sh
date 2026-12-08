@@ -7,6 +7,7 @@
 #   PROJECT_ID=mio-progetto ./deploy/gcp.sh deploy     # build dell'immagine, servizio e job
 #   PROJECT_ID=mio-progetto ./deploy/gcp.sh schedule   # job ogni giorno alle 04:00 e alle 14:00 ora italiana
 #   PROJECT_ID=mio-progetto ./deploy/gcp.sh url        # URL del webhook da inserire su Meta
+#   PROJECT_ID=mio-progetto ./deploy/gcp.sh immagini   # protegge le immagini in uso e attiva la pulizia del registro
 #
 # Ogni comando si può rilanciare: aggiorna ciò che esiste già.
 set -euo pipefail
@@ -15,6 +16,7 @@ set -euo pipefail
 REGION="${REGION:-europe-west1}"        # regione di livello 1 (quota gratuita piena)
 SERVICE="${SERVICE:-cardbot}"
 JOB="${JOB:-cardbot-poll}"
+REPO="${REPO:-cloud-run-source-deploy}"   # repository delle immagini (nome storico di "run deploy --source")
 ENV_FILE="${ENV_FILE:-.env}"
 SCHEDULE="${SCHEDULE:-0 4,14 * * *}"   # 04:00 prezzi nuovi del giorno; 14:00 PSA 10 e controllo di riserva
 TIME_ZONE="${TIME_ZONE:-Europe/Rome}"
@@ -118,19 +120,29 @@ cmd_deploy() {
   # Webhook: pubblico (Meta deve raggiungerlo; ogni richiesta è verificata con la firma X-Hub-Signature-256).
   # CPU sempre allocata: la foto si elabora dopo aver risposto 200 a Meta. Scala a zero quando non lo usi.
   # --cpu-boost: più CPU durante l'avvio, così l'app si apre prima dopo una pausa.
-  local first=1 traffic_flag=() revision url
+  local first=1 traffic_flag=() revision url prima=""
   if gc run services describe "$SERVICE" --region "$REGION" >/dev/null 2>&1; then
     first=0
     traffic_flag=(--no-traffic --tag candidata)
   fi
-  gc run deploy "$SERVICE" --source . --region "$REGION" "${traffic_flag[@]}" \
+  # Immagine costruita qui (Cloud Shell ha Docker), con la stessa ricetta del deploy da GitHub: senza attestazioni
+  # (provenance, SBOM) ogni deploy crea una sola versione nel registro invece di un indice OCI con tre versioni.
+  image="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}:manuale-$(date -u +%Y%m%d-%H%M%S)"
+  gc artifacts repositories describe "$REPO" --location "$REGION" >/dev/null 2>&1 \
+    || gc artifacts repositories create "$REPO" --repository-format docker --location "$REGION"
+  gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+  docker build --provenance=false --sbom=false -t "$image" .
+  docker push "$image"
+  docker buildx imagetools inspect --raw "$image" \
+    | python3 -c 'import json, sys; sys.exit("Immagine pubblicata come indice: controlla il build" if "manifests" in json.load(sys.stdin) else 0)'
+
+  gc run deploy "$SERVICE" --image "$image" --region "$REGION" "${traffic_flag[@]}" \
     --service-account "$RUNTIME_SA" --allow-unauthenticated \
     --no-cpu-throttling --cpu-boost --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --timeout 120 \
     --env-vars-file "$envfile" --set-secrets "$secrets_flag"
   revision="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.latestCreatedRevisionName)')"
 
   # Il job usa la stessa immagine appena costruita.
-  image="$(gc run revisions describe "$revision" --region "$REGION" --format 'value(spec.containers[0].image)')"
   gc run jobs deploy "$JOB" --image "$image" --region "$REGION" --args job \
     --service-account "$RUNTIME_SA" --cpu 1 --memory 1Gi --task-timeout 15m --max-retries 1 \
     --env-vars-file "$envfile" --set-secrets "$secrets_flag"
@@ -153,14 +165,28 @@ cmd_deploy() {
       echo "La revisione $revision non risponde su /health: il traffico resta sulla precedente." >&2
       rm -f "$envfile"; exit 1
     fi
+    prima="$(gc run services describe "$SERVICE" --region "$REGION" --format json | python3 -c '
+import json, sys
+traffic = json.load(sys.stdin)["status"]["traffic"]
+print(max(traffic, key=lambda t: t.get("percent", 0))["revisionName"])')"
     gc run services update-traffic "$SERVICE" --region "$REGION" --to-revisions "$revision=100"
   fi
   rm -f "$envfile"
-  # Tiene solo le ultime 2 immagini nel repository creato da "run deploy --source" (quota gratuita: 0,5 GB).
-  gc artifacts repositories set-cleanup-policies cloud-run-source-deploy --location "$REGION" \
-    --policy deploy/artifact-cleanup.json --no-dry-run >/dev/null \
-    || echo "ATTENZIONE: regola di pulizia delle immagini non impostata" >&2
+  protect_images "$revision" "$prima"
   cmd_url
+}
+
+# Tag "attiva" e "precedente" sulle immagini in uso (deploy/proteggi-immagini.sh), poi la regola di pulizia:
+# tiene quelle due e le ultime 5 versioni, cancella il resto dopo un giorno (quota gratuita: 0,5 GB). Se i tag non
+# si possono mettere la pulizia non viene attivata, così non tocca le immagini in uso.
+protect_images() {
+  if PROJECT_ID="$PROJECT_ID" REGION="$REGION" SERVICE="$SERVICE" "$(dirname "$0")/proteggi-immagini.sh" "$@"; then
+    gc artifacts repositories set-cleanup-policies "$REPO" --location "$REGION" \
+      --policy "$(dirname "$0")/artifact-cleanup.json" --no-dry-run >/dev/null \
+      || echo "ATTENZIONE: regola di pulizia delle immagini non impostata" >&2
+  else
+    echo "ATTENZIONE: immagini in uso non protette, pulizia del registro non attivata" >&2
+  fi
 }
 
 cmd_schedule() {
@@ -191,6 +217,7 @@ case "${1:-}" in
   deploy) cmd_deploy ;;
   schedule) cmd_schedule ;;
   url) cmd_url ;;
+  immagini) protect_images ;;   # revisione con il traffico e quella creata subito prima
   all) cmd_setup; cmd_secrets; cmd_deploy; cmd_schedule ;;
-  *) sed -n '2,10p' "$0"; exit 1 ;;
+  *) sed -n '2,11p' "$0"; exit 1 ;;
 esac
