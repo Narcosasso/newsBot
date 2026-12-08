@@ -30,7 +30,7 @@ esac
 REGION="${REGION:-europe-west1}"
 SERVICE="${SERVICE:-cardbot}"
 JOB="${JOB:-cardbot-poll}"
-TAG_ROLE_ID="${TAG_ROLE_ID:-cardbotTagWriter}"   # ruolo personalizzato del progetto per spostare i tag
+TAG_ROLE_ID="${TAG_ROLE_ID:-cardbotTagMover}"   # ruolo personalizzato del progetto per spostare i tag
 TAG_PERMISSIONS="artifactregistry.tags.create,artifactregistry.tags.update,artifactregistry.tags.delete"
 POOL="github"
 PROVIDER="github-actions"
@@ -71,7 +71,7 @@ gc iam service-accounts add-iam-policy-binding "$DEPLOYER" --role roles/iam.work
 # soli permessi se esiste già; se era stato cancellato (resta recuperabile per qualche giorno) viene ripristinato.
 role_state="$(gcloud iam roles describe "$TAG_ROLE_ID" --project "$PROJECT_ID" --format 'value(deleted)' 2>/dev/null || echo assente)"
 if [ "$role_state" = assente ]; then
-  gcloud iam roles create "$TAG_ROLE_ID" --project "$PROJECT_ID" --title "Spostare i tag delle immagini (cardbot)" \
+  gcloud iam roles create "$TAG_ROLE_ID" --project "$PROJECT_ID" --title "Cardbot: spostare i tag delle immagini" \
     --description "Creare, spostare e togliere tag in Artifact Registry, per il deploy da GitHub" \
     --permissions "$TAG_PERMISSIONS" --stage GA >/dev/null
 else

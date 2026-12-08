@@ -650,7 +650,7 @@ Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.
    prima (`deploy/proteggi-immagini.sh`): la pulizia del registro non le cancella mai. Se questo passo fallisce il
    traffico è già sulla revisione nuova; il deploy risulta comunque fallito, così te ne accorgi: rilancia
    `./deploy/gcp.sh immagini`. Spostare un tag esistente richiede il permesso `tags.delete`: dal deploy di GitHub lo
-   dà il ruolo `cardbotTagWriter` (vedi «Deploy automatico da GitHub»). Il deploy non attiva né modifica la regola
+   dà il ruolo `cardbotTagMover` (vedi «Deploy automatico da GitHub»). Il deploy non attiva né modifica la regola
    di pulizia.
 
 Il primo deploy in assoluto (servizio ancora inesistente) crea il servizio direttamente, poi esegue le migrazioni.
@@ -773,13 +773,13 @@ Nessun accesso a segreti, database o altre risorse del progetto:
 | Risorsa | Ruolo | A cosa serve |
 |---|---|---|
 | repository `cloud-run-source-deploy` | Artifact Registry Writer | caricare l'immagine, controllare se c'è già, leggere i manifest |
-| repository `cloud-run-source-deploy` | `cardbotTagWriter` (personalizzato: `artifactregistry.tags.create`, `.update`, `.delete`) | spostare i tag `attiva` e `precedente` (passo 7): spostare un tag esistente richiede `tags.delete`, che Writer non ha |
+| repository `cloud-run-source-deploy` | `cardbotTagMover` (personalizzato: `artifactregistry.tags.create`, `.update`, `.delete`) | spostare i tag `attiva` e `precedente` (passo 7): spostare un tag esistente richiede `tags.delete`, che Writer non ha |
 | servizio `cardbot` | Cloud Run Developer | revisione nuova senza traffico, lettura delle revisioni, spostamento del traffico |
 | job `cardbot-poll` | Cloud Run Developer | aggiornare l'immagine, avviarlo con gli argomenti delle migrazioni |
 | service account `cardbot-runtime` | Service Account User | far girare servizio e job con quell'account |
 | service account `cardbot-deployer` | Workload Identity User, solo per il repository GitHub con quell'ID | ottenere il token da GitHub Actions, solo dal branch `main` |
 
-Il ruolo `cardbotTagWriter` è definito nel progetto e assegnato solo sul repository delle immagini; lo script lo crea,
+Il ruolo `cardbotTagMover` è definito nel progetto e assegnato solo sul repository delle immagini; lo script lo crea,
 o lo riporta a quei tre permessi se esiste già (per un altro ID: `TAG_ROLE_ID=…`). Alla fine stampa le 4 variabili da creare su GitHub (*Settings > Secrets and variables > Actions >
 Variables*: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`; non sono segreti) e l'ambiente
 `production` (con *Required reviewers* se vuoi approvare ogni pubblicazione). Variabili d'ambiente, segreti e
