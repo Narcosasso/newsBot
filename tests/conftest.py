@@ -81,4 +81,4 @@ def no_external_images(monkeypatch, request):
         return False
 
     if request.module.__name__ != "tests.test_images":
-        monkeypatch.setattr(images.resolver, "exists", absent)
+        monkeypatch.setattr(images.resolver, "check", absent)

@@ -174,8 +174,7 @@ async def _refresh(sessions: sessionmaker[Session], catalog: Catalog, item_ids: 
             item.id_product = int(cm["idProduct"]) if cm.get("idProduct") else None
             item.unit_price = market_price(cm, item.variant, item.shared_product)
             item.price_updated_at = parse_datetime(cm.get("updated")) or utcnow()
-            # Una foto di riserva che ora risulta il retro della carta (salvata prima del controllo) si toglie.
-            item.image = image_url(image) or (None if images.is_scrydex(item.image) else item.image)
+            item.image = _new_image(item, image_url(image))
             item.rarity = card.get("rarity")
             item.dex_ids = ",".join(str(n) for n in card.get("dexId") or [])
             s = card.get("set") or {}
@@ -192,6 +191,16 @@ async def _refresh(sessions: sessionmaker[Session], catalog: Catalog, item_ids: 
             record_value(session, cid)
         session.commit()
     return updated
+
+
+def _new_image(item: CollectionItem, found: str | None) -> str | None:
+    """Foto da salvare dopo un aggiornamento. Se la verifica della riserva non è riuscita si tiene quella che c'è;
+    una foto di riserva che ora risulta il retro della carta (salvata prima del controllo) si toglie."""
+    if found:
+        return found
+    if images.resolver.unsure(item.card_id, item.catalog_lang):
+        return item.image
+    return None if images.is_scrydex(item.image) else item.image
 
 
 def _move_variant(session: Session, item: CollectionItem, variant: str) -> None:
@@ -221,6 +230,46 @@ def collection_totals(items: list[CollectionItem]) -> dict[str, Any]:
         "unique": len(items),
         "unpriced": sum(1 for i in items if i.unit_price is None),
     }
+
+
+def value_history(session: Session, items: list[CollectionItem], since: date | None = None) -> dict[str, Any]:
+    """Andamento del valore delle carte che possiedi oggi, ai prezzi di ogni giorno dello storico (più oggi, col
+    prezzo attuale, se lo storico non arriva ancora a oggi).
+
+    Così aggiungere o togliere carte non sembra un guadagno o una perdita. Una carta che in uno dei giorni del
+    periodo non ha prezzo (o non ha un prodotto Cardmarket) è esclusa da tutto il periodo, per confrontare
+    sempre le stesse carte: "excluded" dice quante sono.
+    """
+    with_product = [i for i in items if i.id_product]
+    pids = {i.id_product for i in with_product}
+    rows: dict[tuple[int, date], dict[str, Any]] = {}
+    if pids:
+        q = session.query(PriceHistory).filter(PriceHistory.id_product.in_(pids))
+        if since is not None:
+            q = q.filter(PriceHistory.day >= since)
+        for h in q.all():
+            suffix = "" if h.fields == "base" else "-holo"
+            entry = rows.setdefault((h.id_product, h.day), {})
+            for k in CM_FIELDS:
+                entry[f"{k}{suffix}"] = getattr(h, k)
+    days = sorted({day for _, day in rows})
+    # Oggi, se il job non è ancora passato: il prezzo attuale di ogni carta (lo stesso del valore in alto).
+    live = not days or days[-1] < today()
+    included: list[tuple[CollectionItem, list[float]]] = []
+    for item in with_product:
+        prices = [market_price(rows.get((item.id_product, d)), item.variant, item.shared_product) for d in days]
+        if live:
+            prices.append(item.unit_price)
+        if prices and all(p is not None for p in prices):
+            included.append((item, prices))
+    if live:
+        days.append(today())
+    points = [{"day": d.isoformat(), "value": round(sum(p[n] * i.quantity for i, p in included), 2)}
+              for n, d in enumerate(days)] if included else []
+    kept = {id(i) for i, _ in included}
+    left_out = [i for i in items if id(i) not in kept]
+    return {"points": points, "included": len(included), "excluded": len(left_out),
+            "excluded_value": round(sum(i.unit_price * i.quantity for i in left_out if i.unit_price), 2)}
 
 
 def record_value(session: Session, collection_id: int, day: date | None = None) -> None:
@@ -370,7 +419,7 @@ async def repair_scrydex_images(sessions: sessionmaker[Session]) -> int:
     bases = {img.rsplit("/", 1)[0] for _, img in rows}
     bad: set[str] = set()
     for base in bases:
-        if not await images.resolver.exists(base):
+        if await images.resolver.check(base) is False:   # None = non verificabile: la foto resta
             bad.add(base)
     if not bad:
         return 0
@@ -382,3 +431,32 @@ async def repair_scrydex_images(sessions: sessionmaker[Session]) -> int:
                 fixed += 1
         session.commit()
     return fixed
+
+
+async def repair_missing_images(sessions: sessionmaker[Session], catalog: Catalog, limit: int = 300) -> int:
+    """Cerca di nuovo la foto delle carte che non ne hanno una (catalogo, altra lingua, riserva Scrydex).
+    Serve per le carte salvate quando la foto non era ancora disponibile o la verifica non era riuscita."""
+    from cardbot.web.cards import card_image  # evita un import circolare
+    from cardbot.web.search import image_url
+
+    with sessions() as session:
+        rows = [(i.id, i.catalog_lang, i.card_id) for i in
+                session.query(CollectionItem).filter(CollectionItem.image.is_(None)).limit(limit)]
+    found: dict[int, str] = {}
+    for item_id, lang, card_id in rows:
+        try:
+            card = await catalog.get_card(lang, card_id)
+            url = image_url(await card_image(catalog, lang, card)) if card else None
+        except Exception as exc:  # una carta che non risponde non blocca le altre
+            log.info("Foto di %s non cercata: %s", card_id, exc)
+            continue
+        if url:
+            found[item_id] = url
+    if found:
+        with sessions() as session:
+            for item_id, url in found.items():
+                item = session.get(CollectionItem, item_id)
+                if item is not None and item.image is None:
+                    item.image = url
+            session.commit()
+    return len(found)

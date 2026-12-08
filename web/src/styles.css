@@ -472,3 +472,35 @@ img.card-img.loaded { animation: fade-in 0.25s ease; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* --- audit fase 1 ------------------------------------------------------------------------------------- */
+/* Riquadro del valore: le azioni stanno nel menu "⋯", non più in tre righe di bottoni. */
+.value-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.round.small { width: 34px; height: 34px; background: rgba(255, 255, 255, 0.06); }
+.action-list { display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; background: var(--surface-2); }
+.action-list > * { display: flex; align-items: center; gap: 12px; padding: 15px 16px; font-size: 16px; font-weight: 650;
+  text-align: left; color: var(--text); text-decoration: none; border-bottom: 1px solid var(--line); }
+.action-list > *:last-child { border-bottom: 0; }
+.action-list .danger { color: var(--down); }
+.row-buttons { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
+
+/* Segnaposto quando nessuna fonte ha la foto: nome e numero, come il retro di una carta "da collezionare". */
+.ph-sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.card-img.big .ph-sub { font-size: 14px; }
+.card-img.thumb .ph-sub { display: none; }
+
+/* Pagina carta: sul telefono la foto non riempie lo schermo, così il prezzo si vede subito. */
+.hero .card-img.big { max-height: 48dvh; width: auto; max-width: 100%; margin: 0 auto; display: block; }
+.hero .card-img.big.placeholder { display: flex; width: min(100%, calc(48dvh * 63 / 88)); height: auto; }
+
+/* Desktop: colonna più larga, più carte per riga, pagina carta su due colonne con la foto ferma a sinistra. */
+@media (min-width: 1024px) {
+  .screen { max-width: 1180px; }
+  .grid { grid-template-columns: repeat(7, 1fr); gap: 18px 14px; }
+  .sheet-body { max-width: 1180px; }
+  .card-layout { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 28px; padding: 0 24px; align-items: start; }
+  .card-side { position: sticky; top: 16px; }
+  .hero { padding: 24px 0 8px; }
+  .hero .card-img.big { max-height: calc(100dvh - 140px); }
+  .card-main { min-width: 0; padding-top: 12px; }
+}

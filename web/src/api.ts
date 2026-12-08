@@ -131,7 +131,10 @@ export type CollectionSummary = CollectionTotals & { id: number; name: string; k
   show_values?: boolean };
 export type CollectionDetail = CollectionSummary & {
   kind: string; visibility: string; show_values: boolean;
-  history: { day: string; value: number; cards: number }[];
+  /** Le carte di oggi ai prezzi di ogni giorno; history_excluded = carte senza prezzo in qualche giorno. */
+  history: { day: string; value: number }[];
+  history_excluded: number;
+  history_excluded_value: number;
   items: CollectionItem[];
   pending_prices: number;
 };
@@ -381,6 +384,7 @@ const makeApi = (req: Req) => ({
   renameCollection: (id: number, name: string) =>
     req<{ id: number; name: string }>(`/api/collections/${id}`, { method: "PATCH", ...json({ name }) }),
   deleteCollection: (id: number) => req<{ ok: boolean }>(`/api/collections/${id}`, { method: "DELETE" }),
+  exportUrl: (id: number) => `/api/collections/${id}/export.csv`,
   refreshCollection: (id: number) => req<{ ok: boolean }>(`/api/collections/${id}/refresh`, { method: "POST" }),
   importCollection: (fileText: string) =>
     req<ImportReport>("/api/collections/import", {

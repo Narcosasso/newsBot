@@ -59,17 +59,32 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
       </div>
 
       <div class="sheet-body">
-        {error && <p class="error pad">{error}</p>}
+        {error && !detail && (
+          <div class="empty">
+            <Icon name="dex" size={48} />
+            <h2>{/non trovata/i.test(error) ? "Carta non trovata" : "Carta non disponibile"}</h2>
+            <p class="muted">{/non trovata/i.test(error)
+              ? "Il catalogo non ha questa carta: il link potrebbe essere vecchio o il codice sbagliato."
+              : `Non riesco a caricarla adesso (${error}). Riprova tra poco.`}</p>
+            <div class="row-buttons">
+              <button class="btn primary" onClick={() => { location.hash = "#/search"; }}><Icon name="search" size={18} /> Cerca una carta</button>
+              <button class="btn ghost" onClick={onClose}>Torna indietro</button>
+            </div>
+          </div>
+        )}
         {!detail && !error && <Spinner label="Carico la carta…" />}
         {detail && (
-          <>
+          <div class="card-layout">
+          <div class="card-side">
             <div class="hero">
-              <CardImage src={detail.image} alt={detail.name} class="big" />
+              <CardImage src={detail.image} alt={detail.name} class="big"
+                sub={`${detail.number}${detail.set.official ? `/${detail.set.official}` : ""} · ${detail.set.name}`} />
               {detail.image_from_other_lang && (
                 <p class="hero-note">Foto della versione {detail.catalog_lang === "zh-tw" ? "giapponese" : "inglese"}: quella in questa lingua non è disponibile.</p>
               )}
             </div>
-
+          </div>
+          <div class="card-main">
             <div class="card-meta">
               <div class="title-row">
                 <span class="number">{detail.number}{detail.set.official ? <small>/{detail.set.official}</small> : null}</span>
@@ -78,6 +93,20 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
               </div>
               <div class="set-line">{detail.set.name} · {detail.set.code}</div>
             </div>
+
+            {detail.variants.length > 1 && (
+              <div class="segmented">
+                {detail.variants.map((v, i) => (
+                  <button class={i === vIdx ? "on" : ""} onClick={() => setVIdx(i)}>{v.label}</button>
+                ))}
+              </div>
+            )}
+
+            <section class="panel">
+              <h2>Prezzi {variant && detail.variants.length === 1 ? <span class="pill">{variant.label}</span> : null}</h2>
+              {variant?.groups.map((g) => <PriceBlock group={g} />)}
+              <PriceNotes groups={variant?.groups ?? []} />
+            </section>
 
             <div class="info-list">
               {detail.illustrator && (
@@ -95,20 +124,6 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
                 </button>
               ))}
             </div>
-
-            {detail.variants.length > 1 && (
-              <div class="segmented">
-                {detail.variants.map((v, i) => (
-                  <button class={i === vIdx ? "on" : ""} onClick={() => setVIdx(i)}>{v.label}</button>
-                ))}
-              </div>
-            )}
-
-            <section class="panel">
-              <h2>Prezzi {variant && detail.variants.length === 1 ? <span class="pill">{variant.label}</span> : null}</h2>
-              {variant?.groups.map((g) => <PriceBlock group={g} />)}
-              <PriceNotes groups={variant?.groups ?? []} />
-            </section>
 
             <AnalysisPanel key={`${detail.id}:${variant?.variant}`} detail={detail} variant={variant?.variant ?? "holo"} />
 
@@ -156,7 +171,8 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
                 ))}
               </div>
             </section>
-          </>
+          </div>
+          </div>
         )}
       </div>
       {toast && <div class="toast">{toast}</div>}

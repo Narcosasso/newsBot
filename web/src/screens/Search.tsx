@@ -120,7 +120,7 @@ export function SearchScreen() {
       {!busy && results !== null && results.length === 0 && (
         <div class="empty small">
           <p>Nessuna carta trovata per «{q.trim()}».</p>
-          <p class="muted">Prova con il nome inglese, il numero (es. <b>30C 154</b>) o <b>set:</b> e il codice.
+          <p class="muted">Prova con il nome inglese, il numero (es. <b>30C 154</b> o <b>154/128</b>) o <b>set:</b> e il codice.
             Per le carte cinesi scrivi il nome in cinese (es. <b>耿鬼</b>) o il codice del set giapponese.</p>
         </div>
       )}

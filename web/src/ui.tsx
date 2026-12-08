@@ -32,6 +32,10 @@ const PATHS: Record<string, ComponentChildren> = {
   chart: (<><path d="M4 19.5h16" /><path d="M6 15l4-4.5 3.5 3L19 7" /><path d="M15.5 7H19v3.5" /></>),
   upload: (<><path d="M12 15V4M8 8l4-4 4 4" /><path d="M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" /></>),
   plus: (<path d="M12 5v14M5 12h14" />),
+  more: (<><circle cx="6" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="18" cy="12" r="1.3" /></>),
+  download: (<><path d="M12 4v11M8 11l4 4 4-4" /><path d="M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" /></>),
+  edit: (<path d="M5 19h3.5L18.5 9 15 5.5 5 15.5zM13 7.5l3.5 3.5" />),
+  trash: (<><path d="M5 7h14M10 7V5h4v2" /><path d="M7 7l1 12.5h8L17 7" /></>),
   minus: (<path d="M5 12h14" />),
   refresh: (<><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" /><path d="M19.5 4.5v4h-4" /></>),
   info: (<><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5M12 7.8v.4" /></>),
@@ -56,7 +60,7 @@ export function Spinner({ label }: { label?: string }) {
   );
 }
 
-export function CardImage({ src, alt, class: cls = "" }: { src: string | null; alt: string; class?: string }) {
+export function CardImage({ src, alt, sub, class: cls = "" }: { src: string | null; alt: string; sub?: string | null; class?: string }) {
   const [broken, setBroken] = useState(false);
   // "ready": già sul telefono (nessun effetto); "loaded": appena arrivata (dissolvenza); "loading": riquadro che pulsa.
   const [state, setState] = useState<"loading" | "loaded" | "ready">("loading");
@@ -69,7 +73,8 @@ export function CardImage({ src, alt, class: cls = "" }: { src: string | null; a
     <div class={`card-img placeholder ${cls}`}>
       <span class="ph-mark"><Icon name="dex" size={26} /></span>
       <span class="ph-name">{alt}</span>
-      <span class="ph-note">Immagine non disponibile</span>
+      {sub && <span class="ph-sub">{sub}</span>}
+      <span class="ph-note">Foto non disponibile</span>
     </div>
   );
 }
@@ -79,7 +84,7 @@ export function CardTile({ card, dimMissing = false, hideSet = false }: { card: 
   return (
     <button class={`tile ${missing ? "missing" : ""}`} onClick={() => openCard(card.catalog_lang, card.id)}>
       <div class="tile-img">
-        <CardImage src={card.image} alt={card.name} />
+        <CardImage src={card.image} alt={card.name} sub={card.number_label ?? card.number} />
         {!!card.owned && <span class="owned-badge" title="Ce l'hai">✓{card.owned > 1 ? ` ${card.owned}` : ""}</span>}
       </div>
       <span class="tile-name">{card.name}</span>

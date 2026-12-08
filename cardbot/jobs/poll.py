@@ -23,7 +23,7 @@ from cardbot.alerts.sources import CardmarketPriceGuide, PriceData, TCGdexPrices
 from cardbot.alerts.tracking import PSA10
 from cardbot.analysis.market import CardmarketProductList, compute_set_stats, refresh_products
 from cardbot.collections.service import (
-    ROME, repair_scrydex_images, today, update_from_price_guide, wishlist_alerts,
+    ROME, repair_missing_images, repair_scrydex_images, today, update_from_price_guide, wishlist_alerts,
 )
 from cardbot.db import CollectionItem, JobState, Tracking, TrackingTarget
 
@@ -193,6 +193,9 @@ def main(argv: list[str] | None = None) -> int:
             fixed = asyncio.run(repair_scrydex_images(sessions))
             if fixed:
                 print(f"Foto di riserva non valide tolte: {fixed}")
+            found = asyncio.run(repair_missing_images(sessions, TCGdexCatalog(s.tcgdex_base_url, s.tcgdex_max_rps)))
+            if found:
+                print(f"Foto ritrovate per carte che non l'avevano: {found}")
         except Exception as exc:  # non deve far fallire il job dei prezzi
             log.warning("Controllo delle foto non riuscito: %s", exc)
     return 1 if report.sending and report.sending.failed else 0

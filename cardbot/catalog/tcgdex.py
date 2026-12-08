@@ -1,7 +1,8 @@
 """Client asincrono per l'API pubblica TCGdex (https://tcgdex.dev), gratuita e senza chiave.
 
 - Cache in memoria con TTL: l'elenco dei set cambia raramente, i prezzi (inclusi nella carta) una volta al giorno.
-- Limite di richieste al secondo configurabile, per non stressare il servizio.
+- Limite di richieste al secondo configurabile, per non stressare il servizio, con un piccolo slancio iniziale
+  (le prime BURST richieste partono subito): l'elenco delle espansioni ne fa una ventina tutte insieme.
 """
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ import httpx
 SETS_TTL = 24 * 3600
 CARD_TTL = 3 * 3600
 SEARCH_TTL = 6 * 3600
-RETRY_DELAYS = (0.7, 2.0)  # secondi di attesa prima del 2° e del 3° tentativo
+RETRY_DELAYS = (0.7, 2.0)
+BURST = 20  # secondi di attesa prima del 2° e del 3° tentativo
 
 
 class TCGdexCatalog:
@@ -25,13 +27,16 @@ class TCGdexCatalog:
         base_url: str = "https://api.tcgdex.net/v2",
         max_rps: float = 5.0,
         client: httpx.AsyncClient | None = None,
+        burst: int = BURST,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._client = client or httpx.AsyncClient(
             timeout=20.0, headers={"User-Agent": "cardbot/0.1 (personal price tracker)"}
         )
-        self._min_interval = 1.0 / max_rps if max_rps > 0 else 0.0
-        self._last_request = 0.0
+        self._rate = max_rps
+        self._burst = float(max(burst, 1))
+        self._tokens = self._burst
+        self._refill_at = time.monotonic()
         self._lock = asyncio.Lock()
         self._cache: dict[str, tuple[float, Any]] = {}
 
@@ -46,11 +51,7 @@ class TCGdexCatalog:
             return hit[1]
         # TCGdex ogni tanto risponde 502/503 per qualche secondo: altri due tentativi prima di arrendersi.
         for attempt in range(3):
-            async with self._lock:
-                wait = self._last_request + self._min_interval - time.monotonic()
-                if wait > 0:
-                    await asyncio.sleep(wait)
-                self._last_request = time.monotonic()
+            await self._take()
             try:
                 resp = await self._client.get(f"{self._base}{path}", params=params)
             except httpx.TransportError:
@@ -69,6 +70,20 @@ class TCGdexCatalog:
             data = resp.json()
         self._cache[key] = (time.monotonic() + ttl, data)
         return data
+
+    async def _take(self) -> None:
+        """Secchiello di gettoni: si riempie a max_rps al secondo fino a BURST; ogni richiesta ne usa uno."""
+        if self._rate <= 0:
+            return
+        async with self._lock:
+            now = time.monotonic()
+            self._tokens = min(self._burst, self._tokens + (now - self._refill_at) * self._rate)
+            self._refill_at = now
+            if self._tokens < 1:
+                wait = (1 - self._tokens) / self._rate
+                await asyncio.sleep(wait)
+                self._tokens, self._refill_at = 1.0, time.monotonic()
+            self._tokens -= 1
 
     async def list_sets(self, lang: str) -> list[dict[str, Any]]:
         return await self._get(f"/{lang}/sets", SETS_TTL) or []

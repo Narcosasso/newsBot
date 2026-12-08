@@ -143,6 +143,7 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
   const [dupes, setDupes] = useState(view.dupes);
   const [q, setQ] = useState("");
   const [onlyReview, setOnlyReview] = useState(false);
+  const [menu, setMenu] = useState(false);
   useEffect(() => { Object.assign(view, { sort, desc, lang, dupes }); }, [sort, desc, lang, dupes]);
 
   const load = () => api.collection(id).then(setData).catch((e) => setError((e as Error).message));
@@ -175,8 +176,10 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
 
   const langs = [...new Set(data.items.map((i) => i.lang))];
   const review = data.items.filter((i) => i.needs_review).length;
-  const first = data.history.find((h) => h.cards === data.cards) ?? data.history[0];
-  const change = first && first.value ? ((data.value - first.value) / first.value) * 100 : null;
+  // Variazione a parità di carte: primo e ultimo giorno del grafico (le carte aggiunte non contano come guadagno).
+  const first = data.history[0];
+  const last = data.history[data.history.length - 1];
+  const change = data.history.length > 1 && first.value ? ((last.value - first.value) / first.value) * 100 : null;
 
   const rename = async () => {
     const name = prompt("Nuovo nome della collezione", data.name)?.trim();
@@ -199,15 +202,25 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
   return (
     <>
       <section class="value-card">
-        <div class="value-label">Valore della collezione</div>
+        <div class="value-head">
+          <div class="value-label">Valore della collezione</div>
+          <button class="round small" onClick={() => setMenu(true)} aria-label="Altre azioni"><Icon name="more" size={20} /></button>
+        </div>
         <div class="value-main">{price(data.value)}</div>
         <div class="value-sub">
           {plural(data.cards, "carta", "carte")} · {plural(data.unique, "diversa", "diverse")}
-          {change !== null && data.history.length > 1 && (
-            <span class={`trend ${trendClass(change)}`}>{pct(change)} <small>dal {date(first!.day)}</small></span>
+          {change !== null && (
+            <span class={`trend ${trendClass(change)}`}>{pct(change)} <small>dal {date(first.day)}</small></span>
           )}
         </div>
         <PriceChart points={data.history.map((h) => ({ day: h.day, value: h.value }))} height={90} />
+        {data.history.length > 1 && (
+          <p class="value-note">Andamento delle carte che hai oggi, ai prezzi di ogni giorno.
+            {data.history_excluded > 0 && <> {plural(data.history_excluded, "carta esclusa", "carte escluse")}
+              {data.history_excluded_value > 0 ? ` (${price(data.history_excluded_value)} di valore attuale)` : ""}: senza prezzo
+              in qualche giorno del periodo.</>}
+          </p>
+        )}
         {data.pending_prices > 0 && <p class="value-note"><span class="dot" /> Aggiorno i prezzi di {plural(data.pending_prices, "carta", "carte")}…</p>}
         {data.unpriced > 0 && !data.pending_prices && (
           <p class="value-note">{plural(data.unpriced, "carta", "carte")} senza prezzo su Cardmarket: non conteggiate.</p>
@@ -226,12 +239,22 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
             )}
           </div>
         )}
-        <div class="value-actions">
-          <button class="mini" onClick={refresh}><Icon name="refresh" size={16} /> Aggiorna prezzi</button>
-          <button class="mini" onClick={rename}>Rinomina</button>
-          <button class="mini danger" onClick={remove}>Elimina</button>
-        </div>
       </section>
+
+      {menu && (
+        <div class="modal" onClick={() => setMenu(false)}>
+          <div class="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h2>{data.name}</h2>
+            <div class="action-list">
+              <button onClick={() => { setMenu(false); refresh(); }}><Icon name="refresh" size={20} /> Aggiorna prezzi e foto</button>
+              <a href={api.exportUrl(id)} download onClick={() => setMenu(false)}><Icon name="download" size={20} /> Esporta in CSV (Excel)</a>
+              <button onClick={() => { setMenu(false); rename(); }}><Icon name="edit" size={20} /> Rinomina</button>
+              <button class="danger" onClick={() => { setMenu(false); remove(); }}><Icon name="trash" size={20} /> Elimina collezione</button>
+            </div>
+            <button class="btn" onClick={() => setMenu(false)}>Chiudi</button>
+          </div>
+        </div>
+      )}
 
       {review > 0 && (
         <button class={`banner review ${onlyReview ? "on" : ""}`} onClick={() => setOnlyReview(!onlyReview)}>
@@ -264,7 +287,7 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
         {items.map((i) => (
           <button class="tile" onClick={() => openCard(i.catalog_lang, i.card_id)}>
             <div class="tile-img">
-              <CardImage src={i.image} alt={i.name} />
+              <CardImage src={i.image} alt={i.name} sub={i.number_label} />
               {i.quantity > 1 && <span class="qty">×{i.quantity}</span>}
               {i.needs_review && <span class="flag-review">?</span>}
             </div>

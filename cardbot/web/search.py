@@ -112,6 +112,10 @@ async def search(catalog: Catalog, matcher: CardMatcher, q: str, lang_filter: st
         return await _search_set(catalog, m.group(1).strip(), langs)
 
     query = parse_query(q)
+    if query and query.number and query.set_total and not (query.name or query.set_code):  # "154/128"
+        hits = await _search_number(catalog, query.number, query.set_total, langs)
+        if hits:
+            return await _rank(catalog, hits)
     if query and query.is_specific:  # "30C 154", "Gengar ex 154/128"
         result = await matcher.match_text(query)
         wanted = [(ZH if ZH in langs and c.catalog_lang == "ja" else c.catalog_lang, c.card_id)
@@ -130,6 +134,24 @@ async def search(catalog: Catalog, matcher: CardMatcher, q: str, lang_filter: st
     found = await asyncio.gather(*tasks)
     pairs = [(name_langs[i % len(name_langs)], c) for i, cards in enumerate(found) for c in cards]
     return await _rank(catalog, pairs)
+
+
+async def _search_number(catalog: Catalog, number: str, total: str, langs: list[str]) -> list[tuple[str, dict]]:
+    """Numero e totale stampati sulla carta senza nome né sigla: i set con quel totale e lì la carta con quel numero."""
+    wanted = normalize_number(number)
+    hits: list[tuple[str, dict]] = []
+    for lang in langs:
+        if lang == ZH:   # stessi set delle giapponesi
+            continue
+        sets = [s for s in await catalog.list_sets(lang)
+                if str((s.get("cardCount") or {}).get("official") or "") == str(int(total)) if total.isdigit()]
+        details = await asyncio.gather(*(catalog.get_set(lang, s["id"]) for s in sets[:12]))
+        for detail in filter(None, details):
+            for card in detail.get("cards") or []:
+                if normalize_number(str(card.get("localId", ""))) == wanted and not is_pocket(card):
+                    full = await catalog.get_card(lang, card["id"])
+                    hits.append((lang, full or {**card, "set": {"id": detail["id"], "name": detail.get("name")}}))
+    return hits
 
 
 async def _search_set(catalog: Catalog, term: str, langs: list[str]) -> list[dict[str, Any]]:

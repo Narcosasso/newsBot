@@ -101,6 +101,8 @@ python -m cardbot.jobs.poll
   quello delle 14:00 aggiorna i PSA 10 (2 crediti PokemonPriceTracker per carta seguita), ritenta gli avvisi non
   partiti e fa da riserva se il primo non è andato a buon fine. Orari diversi: `SCHEDULE="0 4,14 * * *"`.
 - `--dry-run` mostra cosa notificherebbe senza salvare né inviare; `--force` rielabora anche un file già visto.
+- Alla fine controlla le foto: toglie quelle di riserva che sono in realtà il retro di una carta e cerca di nuovo
+  quelle mancanti (fino a 300 carte per giro). Una foto che non si riesce a verificare non viene mai tolta.
 
 ### Template WhatsApp per le notifiche
 
@@ -123,7 +125,7 @@ Usa lo stesso database del bot: **le carte seguite sono le stesse** su WhatsApp 
 
 Cosa fa oggi (fase 1):
 
-- **Cerca**: per nome ("Gengar ex", o in cinese "耿鬼"), codice ("SV2a 201", "30C 154"), numero Pokédex ("#94"),
+- **Cerca**: per nome ("Gengar ex", o in cinese "耿鬼"), codice ("SV2a 201", "30C 154"), numero e totale stampati ("154/128"), numero Pokédex ("#94"),
   illustratore, set ("set:sv2a"); filtro carte internazionali / giapponesi / cinesi; ultime carte viste.
   Le carte di Pokémon TCG Pocket (solo digitali) non compaiono;
 - **Carte cinesi** (cinese tradizionale, catalogo TCGdex): Cardmarket non le vende e nessuna fonte gratuita ne
@@ -142,7 +144,14 @@ Cosa fa oggi (fase 1):
   bot si ferma a 950 letture al mese (`VISION_MONTHLY_LIMIT`), così non ci sono costi a sorpresa;
 - **Collezione**: le carte che possiedi, con quantità, variante e lingua di stampa; valore totale (prezzo di mercato
   Cardmarket di ogni carta) e andamento giorno per giorno; ordinamento per valore, nome, set o data, filtro per
-  lingua e ricerca. Più collezioni (rinomina, elimina). Accanto, le carte che segui per gli avvisi;
+  lingua e ricerca. Più collezioni: dal menu *⋯* del valore aggiorni prezzi e foto, esporti, rinomini o elimini.
+  Accanto, le carte che segui per gli avvisi;
+- **Grafico del valore**: mostra le carte che hai **oggi** ai prezzi di ogni giorno dello storico, così una carta
+  appena aggiunta non sembra un guadagno. Una carta senza prezzo anche in un solo giorno del periodo è esclusa da
+  tutto il periodo; sotto il grafico è scritto quante sono e quanto valgono adesso;
+- **Esporta in CSV**: menu *⋯* → *Esporta in CSV (Excel)*. Separatore `;`, decimali con la virgola, UTF-8: si apre
+  direttamente in Excel italiano. Numero e totale del set stanno in due colonne (Excel trasformerebbe «5/15» in una
+  data); le carte senza prezzo hanno la cella vuota, non 0;
 - **Import da MyDex**: in Collezione tocca l'icona con la freccia in su e scegli il file JSON esportato da MyDex.
   Set e numeri vengono abbinati al catalogo TCGdex; le carte abbinate solo per nome (es. ristampe con un'altra
   numerazione) sono segnate «da verificare» e le confermi dalla scheda; quelle non trovate vengono elencate, mai
@@ -175,7 +184,9 @@ Cosa fa oggi (fase 1):
 - **Foto e loghi mancanti**: TCGdex non ha le foto di alcune carte (promo, set nuovissimi, molte giapponesi e
   cinesi) né i loghi di 60 set internazionali e di tutti i giapponesi. Per queste l'app usa le immagini pubbliche
   di Scrydex (le stesse di MyDex), verificando che esistano davvero (per le mancanti Scrydex mostra il retro di una
-  carta, che viene scartato); se non c'è nulla compare il codice del set;
+  carta, che viene scartato); se non c'è nulla compare il codice del set e, per le carte, un riquadro con nome,
+  numero e set. Se Scrydex non risponde la foto già salvata resta (prima veniva tolta), e il job cerca di nuovo
+  la foto delle carte che non ce l'hanno;
 - **Amici e scambi** (scheda *Amici*):
   - *Invita un amico* (➕ in Amici o in Impostazioni) crea un link valido 7 giorni per una persona: chi lo apre
     sceglie nome e PIN (6-12 cifre, diverso da quello degli altri) e ha subito il suo account, già vostro amico.
@@ -289,6 +300,10 @@ python -m cardbot.cli simulate foto_carta.jpg --langs "ita, jap"
 ```bash
 pytest -q
 ```
+
+`tests/test_bugs_audit.py` ha un test per ogni bug trovato nell'audit (B1-B10) che riguarda il server: falliscono
+sul codice di prima e passano con la correzione. I bug solo di interfaccia (pagina carta, segnaposto, layout
+desktop, menu del valore, carta non trovata) si controllano nel browser, su telefono e desktop.
 
 ### Server webhook
 

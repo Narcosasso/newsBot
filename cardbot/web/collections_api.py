@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+import re
 from typing import Any, Callable
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -13,11 +16,12 @@ from cardbot import images
 from cardbot.collections.checklist import ChecklistError, ChecklistImporter, ChecklistPlan, parse_checklist
 from cardbot.collections.importer import CollectionImporter, ImportFormatError, parse_export
 from cardbot.collections.service import (
-    apply_checklist, apply_plan, owned_card_ids, collection_totals, get_or_create_collection, record_value, refresh_items, upsert_item,
+    apply_checklist, apply_plan, collection_totals, get_or_create_collection, owned_card_ids, record_value,
+    refresh_items, upsert_item, value_history,
 )
 from cardbot.accounts import wishlist_of
 from cardbot.db import Collection, CollectionItem, CollectionValue, User
-from cardbot.langs import LANGS
+from cardbot.langs import LANGS, NAMES_IT
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 VARIANTS = ("normal", "holo", "reverse")
@@ -59,6 +63,35 @@ def item_json(i: CollectionItem) -> dict[str, Any]:
         "needs_review": i.needs_review, "added_at": i.added_at.isoformat() if i.added_at else None,
         "dex_ids": [int(n) for n in (i.dex_ids or "").split(",") if n], "target_price": i.target_price,
     }
+
+
+VARIANT_IT = {"normal": "Normale", "holo": "Holo", "reverse": "Reverse holo"}
+EXPORT_COLUMNS = ("Nome", "Espansione", "Codice set", "Numero", "Totale set", "Lingua", "Variante", "Quantità",
+                  "Prezzo unitario (€)", "Valore (€)", "Rarità", "Da verificare", "Aggiunta il", "ID carta")
+
+
+def _it_number(x: float | None) -> str:
+    return "" if x is None else f"{x:.2f}".replace(".", ",")
+
+
+def export_csv(col: Collection) -> str:
+    """CSV per Excel in italiano: separatore ";", decimali con la virgola, UTF-8 con BOM. Numero e totale del set
+    stanno in due colonne: "5/15" in una cella Excel lo trasformerebbe in una data."""
+    out = io.StringIO()
+    out.write("\ufeff")
+    w = csv.writer(out, delimiter=";", lineterminator="\r\n")
+    w.writerow(EXPORT_COLUMNS)
+    for i in sorted(col.items, key=lambda i: ((i.set_name or "").lower(), i.number_label or "", i.name.lower())):
+        number, _, total = (i.number_label or "").partition("/")
+        w.writerow([
+            i.name, i.set_name or "", i.set_id or "", number, total,
+            NAMES_IT.get(i.lang, "Qualsiasi" if i.lang == "any" else i.lang), i.variant_label or VARIANT_IT.get(i.variant, i.variant),
+            i.quantity, _it_number(i.unit_price),
+            _it_number(i.unit_price * i.quantity if i.unit_price is not None else None),
+            i.rarity or "", "sì" if i.needs_review else "", i.added_at.date().isoformat() if i.added_at else "",
+            i.card_id,
+        ])
+    return out.getvalue()
 
 
 def add_collection_routes(router: APIRouter, current_user: Callable, db: Callable, container: Callable) -> None:
@@ -110,14 +143,22 @@ def add_collection_routes(router: APIRouter, current_user: Callable, db: Callabl
     def get_collection(collection_id: int, user: User = Depends(current_user),
                        session: Session = Depends(db)) -> dict[str, Any]:
         col = owned(session, user, collection_id)
-        history = (session.query(CollectionValue).filter_by(collection_id=col.id)
-                   .order_by(CollectionValue.day).all())
+        history = value_history(session, col.items)
         items = sorted(col.items, key=lambda i: -(i.unit_price or 0) * i.quantity)
         return {"id": col.id, "name": col.name, "kind": col.kind, "visibility": col.visibility,
                 "show_values": col.show_values, **collection_totals(col.items),
-                "history": [{"day": h.day.isoformat(), "value": h.value, "cards": h.cards} for h in history],
+                "history": history["points"], "history_excluded": history["excluded"],
+                "history_excluded_value": history["excluded_value"],
                 "items": [item_json(i) for i in items],
                 "pending_prices": sum(1 for i in col.items if i.price_updated_at is None)}
+
+    @router.get("/collections/{collection_id}/export.csv")
+    def export_collection(collection_id: int, user: User = Depends(current_user),
+                          session: Session = Depends(db)) -> Response:
+        col = owned(session, user, collection_id)
+        name = re.sub(r"[^A-Za-z0-9\- ]+", "", col.name).strip().replace(" ", "-") or "collezione"
+        return Response(export_csv(col), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="pokevault-{name}.csv"'})
 
     @router.post("/collections/{collection_id}/refresh")
     def refresh_collection(collection_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
