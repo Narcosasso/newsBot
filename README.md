@@ -103,6 +103,22 @@ python -m cardbot.jobs.poll
 - `--dry-run` mostra cosa notificherebbe senza salvare né inviare; `--force` rielabora anche un file già visto.
 - Alla fine controlla le foto: toglie quelle di riserva che sono in realtà il retro di una carta e cerca di nuovo
   quelle mancanti (fino a 300 carte per giro). Una foto che non si riesce a verificare non viene mai tolta.
+- Infine salva l'elenco delle espansioni (serie e set, per le tre lingue di catalogo) nel database: la scheda
+  *Espansioni* si apre subito anche dopo una pausa, senza aspettare TCGdex. Se la copia ha più di 26 ore, l'app la
+  mostra comunque e la aggiorna in background.
+
+Elenco delle carte senza foto e recupero immediato, senza aspettare il job:
+
+```bash
+python -m cardbot.jobs.images            # solo elenco: carte senza foto, divise per set
+python -m cardbot.jobs.images --repair   # cerca di nuovo le foto e dice quante ne ha trovate
+```
+
+In produzione (stessa immagine del job, le migrazioni partono prima):
+
+```bash
+gcloud run jobs execute cardbot-poll --region europe-west1 --wait --args=python,-m,cardbot.jobs.images,--repair
+```
 
 ### Template WhatsApp per le notifiche
 
@@ -147,11 +163,13 @@ Cosa fa oggi (fase 1):
   lingua e ricerca. Più collezioni: dal menu *⋯* del valore aggiorni prezzi e foto, esporti, rinomini o elimini.
   Accanto, le carte che segui per gli avvisi;
 - **Grafico del valore**: mostra le carte che hai **oggi** ai prezzi di ogni giorno dello storico, così una carta
-  appena aggiunta non sembra un guadagno. Una carta senza prezzo anche in un solo giorno del periodo è esclusa da
-  tutto il periodo; sotto il grafico è scritto quante sono e quanto valgono adesso;
+  appena aggiunta non sembra un guadagno. Nei giorni in cui una carta non ha ancora un prezzo conta al suo primo
+  prezzo noto (se manca un giorno in mezzo, all'ultimo prezzo noto): sotto il grafico è scritto «N carte con
+  prezzo stimato prima del GG/MM» e il tooltip di quei giorni dice *in parte stimato*. L'ultimo punto è sempre
+  uguale al totale mostrato in alto; le carte senza alcun prezzo Cardmarket non contano, come nel totale;
 - **Esporta in CSV**: menu *⋯* → *Esporta in CSV (Excel)*. Separatore `;`, decimali con la virgola, UTF-8: si apre
   direttamente in Excel italiano. Numero e totale del set stanno in due colonne (Excel trasformerebbe «5/15» in una
-  data); le carte senza prezzo hanno la cella vuota, non 0;
+  data); le carte senza prezzo hanno la cella vuota, non 0; la rarità è in italiano, come nell'app;
 - **Import da MyDex**: in Collezione tocca l'icona con la freccia in su e scegli il file JSON esportato da MyDex.
   Set e numeri vengono abbinati al catalogo TCGdex; le carte abbinate solo per nome (es. ristampe con un'altra
   numerazione) sono segnate «da verificare» e le confermi dalla scheda; quelle non trovate vengono elencate, mai
@@ -303,7 +321,18 @@ pytest -q
 
 `tests/test_bugs_audit.py` ha un test per ogni bug trovato nell'audit (B1-B10) che riguarda il server: falliscono
 sul codice di prima e passano con la correzione. I bug solo di interfaccia (pagina carta, segnaposto, layout
-desktop, menu del valore, carta non trovata) si controllano nel browser, su telefono e desktop.
+desktop, menu del valore, carta non trovata) sono coperti dai test smoke qui sotto.
+
+**Test smoke dell'interfaccia** (Playwright, solo dipendenza di sviluppo: non entra nell'immagine di produzione).
+Login, collezione, pagina carta, ricerca ed export, ognuno su viewport iPhone 13 e desktop 1366×860. Girano
+contro l'app vera (`tests/e2e_server.py`: catalogo finto dalle fixture, database in memoria, nessuna richiesta
+esterna) e falliscono anche se la pagina ha errori JS, errori in console, risposte HTTP inattese o scroll
+orizzontale.
+
+```bash
+cd web && npm ci && npx playwright install chromium   # la prima volta
+npm run build && npm run test:e2e
+```
 
 ### Server webhook
 
@@ -436,6 +465,11 @@ del bot (lo script abilita l'API e dà il permesso). `ANTHROPIC_API_KEY` serve s
 **Prezzi PSA 10 (facoltativi)**: crea una chiave gratuita su [pokemonpricetracker.com](https://www.pokemonpricetracker.com)
 (piano Free), mettila in `POKEMONPRICETRACKER_API_KEY` nel `.env` e rilancia `./deploy/gcp.sh secrets` e poi
 `./deploy/gcp.sh deploy`.
+
+**Prezzi CardTrader Zero (facoltativi)**: genera il token API nelle impostazioni del profilo CardTrader e salvalo in
+Secret Manager come `CARDTRADER_TOKEN` (dalla console, oppure nel `.env` e `./deploy/gcp.sh secrets`). Il deploy lo
+passa al servizio e al job se esiste. Il token dà accesso completo all'account: l'app fa solo chiamate GET, mai
+carrello, acquisti o inserzioni, nemmeno nei test.
 
 ### 1. Database su Neon
 

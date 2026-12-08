@@ -1,0 +1,105 @@
+// Test smoke: login, collezione, pagina carta, ricerca, export. Girano su telefono e desktop (playwright.config.ts).
+// Dati: tests/e2e_server.py (4 carte, una senza foto, una senza prezzo, una con nome accentato).
+import { readFileSync } from "node:fs";
+import { expect, type Page, test as base } from "@playwright/test";
+
+const PIN = "482915";
+// 1×1 trasparente: le foto delle carte stanno su altri domini e i test non escono dalla macchina.
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+
+// Ogni test finisce senza errori JS, senza errori in console e senza risposte HTTP ≥ 400,
+// tranne quelle che dichiara con expected.push(/.../) (es. il 401 del PIN sbagliato).
+const test = base.extend<{ expected: RegExp[] }>({
+  expected: [async ({ page, baseURL }, use) => {
+    const problems: string[] = [];
+    const expected: RegExp[] = [];
+    await page.route("**/*", (route) => {
+      const url = route.request().url();
+      if (url.startsWith(baseURL!)) return route.continue();
+      if (route.request().resourceType() === "image") return route.fulfill({ contentType: "image/png", body: PIXEL });
+      return route.abort();
+    });
+    page.on("pageerror", (e) => problems.push(`errore JS: ${e.message}`));
+    page.on("console", (m) => {
+      // Le risorse non caricate le controlla già "response", con l'indirizzo.
+      if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) problems.push(`console: ${m.text()}`);
+    });
+    page.on("response", (r) => {
+      if (r.status() >= 400) problems.push(`HTTP ${r.status()} ${r.request().method()} ${r.url().replace(baseURL!, "")}`);
+    });
+    await use(expected);
+    expect(problems.filter((p) => !expected.some((e) => e.test(p))), "errori nella pagina").toEqual([]);
+  }, { auto: true }],
+});
+
+async function signIn(page: Page) {
+  const r = await page.request.post("/api/login", { data: { pin: PIN } });
+  expect(r.ok()).toBeTruthy();
+}
+
+async function noSideScroll(page: Page) {
+  const [scroll, width] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+  expect(scroll, "scroll orizzontale").toBeLessThanOrEqual(width + 1);
+}
+
+test("login: PIN sbagliato poi giusto", async ({ page, expected }) => {
+  expected.push(/^HTTP 401 GET \/api\/me$/, /^HTTP 401 POST \/api\/login$/); // non ancora entrato, poi PIN sbagliato
+  await page.goto("/");
+  await page.locator(".pin").fill("000000");
+  await page.getByRole("button", { name: "Entra" }).click();
+  await expect(page.locator(".login .error")).toBeVisible();
+  await page.locator(".pin").fill(PIN);
+  await page.getByRole("button", { name: "Entra" }).click();
+  await expect(page.locator("nav.tabbar")).toBeVisible();
+});
+
+test("collezione: valore, grafico, carte", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/#/collection");
+  await expect(page.locator(".value-main")).toContainText("325,34");
+  await expect(page.locator(".pchart")).toBeVisible();
+  // Palkia non ha storico: conta al primo prezzo noto e il grafico lo dice.
+  await expect(page.locator(".value-note").first()).toContainText(/1 carta con prezzo stimato prima del \d\d\/\d\d/);
+  await expect(page.locator(".grid .tile")).toHaveCount(4);
+  await expect(page.locator(".grid .tile", { hasText: "Flabébé" })).toContainText("—");
+  await expect(page.locator(".grid .tile", { hasText: "Palkia" })).toContainText("022/30");
+  await noSideScroll(page);
+});
+
+test("pagina carta: prezzi e numero; carta inesistente", async ({ page, expected }) => {
+  expected.push(/^HTTP 404 GET \/api\/cards\/en\/nope-999/);
+  await signIn(page);
+  await page.goto("/#/card/en/sv03.5-199");
+  await expect(page.locator("h1.sheet-title")).toHaveText("Charizard ex");
+  await expect(page.locator(".panel h2", { hasText: "Prezzi" })).toBeVisible();
+  await expect(page.locator(".card-meta")).toContainText("199/165");
+  await noSideScroll(page);
+
+  await page.goto("/#/card/en/nope-999");
+  await expect(page.getByRole("button", { name: "Cerca una carta" })).toBeVisible();
+});
+
+test("ricerca: per nome e per numero/totale", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/#/search");
+  const box = page.locator(".searchbar input");
+  await box.fill("Charizard ex");
+  await expect(page.getByText("Charizard ex").first()).toBeVisible();
+  await box.fill("199/165");
+  await expect(page.getByText("199/165").first()).toBeVisible();
+  await noSideScroll(page);
+});
+
+test("export CSV dalla collezione", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/#/collection");
+  await page.getByRole("button", { name: "Altre azioni" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByText("Esporta in CSV").click()]);
+  expect(download.suggestedFilename()).toMatch(/^pokevault-.*\.csv$/);
+  const text = readFileSync((await download.path())!, "utf-8");
+  expect(text.charCodeAt(0)).toBe(0xfeff); // BOM: Excel legge gli accenti
+  const [header, ...rows] = text.slice(1).trim().split("\r\n");
+  expect(header.startsWith("Nome;Espansione;")).toBeTruthy();
+  expect(rows).toHaveLength(4);
+  expect(text).toContain("Flabébé");
+});
