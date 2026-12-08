@@ -46,10 +46,11 @@ for (const theme of ["light", "dark"] as const) {
     await page.route("**/*", (r) => r.request().url().startsWith("http://127.0.0.1") ? r.continue() : r.abort());
     expect((await page.request.post("/api/login", { data: { pin: PIN } })).ok()).toBeTruthy();
 
+    await page.addInitScript(() => localStorage.setItem("pv-value-chart", "open"));   // note del grafico comprese
     await page.goto("/#/collection");
     await expect(page.locator(".grid .tile")).toHaveCount(4);
     const collection = await contrasts(page, [
-      ".value-main", ".value-label", ".value-sub .trend.up", ".value-gain", ".value-gain .up", ".value-note",
+      ".value-main", ".value-label", ".value-line .trend.up", ".value-gain", ".value-gain .up", ".value-note",
       ".tile-name", ".tile-sub", ".tile-price", ".tile-img .cond:not(.graded)", ".tile-img .cond.graded", ".tile-img .qty",
       ".chip.on", ".chip:not(.on)", ".sort-dir", ".tab.active", ".tab:not(.active)",
     ]);

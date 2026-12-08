@@ -604,3 +604,20 @@ img.card-img.loaded { animation: fade-in 0.25s ease; }
 @media (min-width: 1024px) { .value-card .pchart svg { height: 150px !important; } }
 .privacy-row .mini { font-size: 12.5px; padding: 6px 10px; }
 .tile-img .qty { box-shadow: 0 1px 3px rgba(0, 0, 0, .25); }
+
+/* Riquadro del valore compatto: totale e variazione sulla stessa riga, grafico richiudibile. */
+.value-card { padding: 14px 16px; gap: 2px; }
+.value-line { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.value-line .trend { font-size: 13px; }
+.value-head .head-actions { gap: 6px; }
+.round.small.on { background: var(--accent-soft); color: var(--accent); }
+.value-chart { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; animation: fade-in 0.16s ease; }
+.value-card .value-gain { margin: 2px 0 0; }
+/* Ordinamento e filtri della collezione su una riga sola (scorre di lato se non ci sta). */
+.filter-row { display: flex; align-items: center; gap: 8px; padding: 10px 16px 2px; overflow-x: auto; scrollbar-width: none; }
+.filter-row::-webkit-scrollbar { display: none; }
+.filter-row .sortbar { padding: 0; flex: none; }
+.filter-row .sort-select { flex: none; max-width: 230px; }
+.sortbar.compact .sort-dir { min-width: 38px; font-size: 16px; padding: 6px 10px; }
+.filter-row .chip { padding: 7px 12px; }
+.searchbar.small { margin-top: 10px; }

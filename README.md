@@ -206,7 +206,9 @@ Cosa fa oggi (fase 1):
   primo uso e restano nel database; non serve configurare nulla. Con le notifiche dell'app gli avvisi arrivano
   anche fuori dalla finestra di 24 ore di WhatsApp, senza il template `price_alert`;
 - **Storico prezzi**: nella scheda carta, sotto ogni prezzo, il grafico dei prezzi salvati ogni notte (carte in
-  collezione e seguite; compare dal secondo giorno); in Collezione il grafico del valore totale;
+  collezione e seguite; compare dal secondo giorno); in Collezione il grafico del valore totale, che si apre e si
+  chiude dal pulsante accanto a «⋯» (chiuso di default sul telefono, così le prime carte si vedono subito; la
+  scelta resta sul dispositivo);
 - **Ordina e filtra** ovunque: *Ordina per* (menu) con verso crescente / decrescente. In Collezione: valore totale,
   prezzo per carta, nome, set e numero, rarità, quantità, data di aggiunta; filtri *Doppioni* e lingua, con il
   valore delle carte filtrate. In Espansioni: uscita, nome, completamento, carte che hai; nel set ricerca per nome o
@@ -359,8 +361,9 @@ npm run build && npm run test:e2e
 conta (prezzi, variazioni verdi e rosse, etichette sulle foto, testo secondario) e fallisce sotto 4,5:1 (WCAG AA).
 
 **Schermate** delle pagine principali (login, collezione, pagina carta, ricerca, espansioni, Pokédex, amici,
-scambio, impostazioni, menu) in tema chiaro e scuro, telefono e desktop, in `docs/screenshots/`. Per rifarle
-dopo una modifica all'aspetto:
+scambio, impostazioni, menu) in tema chiaro e scuro, telefono e desktop. Si generano in `docs/screenshots/`, che è
+in `.gitignore` (le immagini non vanno nel repository); in CI il job `smoke` le carica come artifact «schermate»,
+scaricabile per 14 giorni dalla pagina della run. In locale, dopo una modifica all'aspetto:
 
 ```bash
 cd web && npm run build && npm run screenshots
