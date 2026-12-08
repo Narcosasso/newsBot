@@ -18,7 +18,7 @@ from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 
-from cardbot.db import normalize_url
+from cardbot.db import Base, normalize_url
 from cardbot.schema import MIGRATION_LOCK_KEY
 from tests.test_fase2 import _alembic
 
@@ -89,9 +89,12 @@ def _version(engine) -> str:
 
 @pytest.fixture
 def setup():
+    """Database di prova vuoto: anche se altri test (test_outbox) ci hanno creato le tabelle senza Alembic."""
     cfg = _alembic(URL)
-    command.downgrade(cfg, "base")
     engine = create_engine(normalize_url(URL))
+    Base.metadata.drop_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
     yield cfg, engine
     engine.dispose()
 
