@@ -100,9 +100,19 @@ export type CardDetail = {
   marketplaces: { name: string; url: string }[];
   tracking: TrackingInfo[];
   owned: OwnedItem[];
+  /** La tua foto (caricata o da URL): ha la precedenza sulle altre fonti. */
+  custom_image?: string | null;
 };
 
-export type CollectionItem = {
+export type ItemDetails = {
+  condition: string;
+  grading_company: string | null;
+  grade: string | null;
+  purchase_price: number | null;
+  purchase_date: string | null;
+};
+
+export type CollectionItem = ItemDetails & {
   id: number;
   collection_id: number;
   card_id: string;
@@ -122,6 +132,8 @@ export type CollectionItem = {
   needs_review: boolean;
   added_at: string | null;
   target_price?: number | null;
+  set_symbol?: string | null;
+  custom_image?: boolean;
 };
 
 export type OwnedItem = CollectionItem & { collection_name: string; kind?: string };
@@ -138,6 +150,8 @@ export type CollectionDetail = CollectionSummary & {
   history_estimated_until: string | null;
   items: CollectionItem[];
   pending_prices: number;
+  /** Spesa e guadagno/perdita delle carte con un prezzo d'acquisto (null se nessuna ce l'ha). */
+  purchase: { cards: number; spent: number; value: number; gain: number; gain_pct: number | null; unpriced: number } | null;
 };
 
 export type ImportReport = {
@@ -400,6 +414,15 @@ const makeApi = (req: Req) => ({
     req<{ item: CollectionItem | null; owned: OwnedItem[] }>("/api/collection-items", { method: "PUT", ...json(body) }),
   confirmItem: (id: number) => req<{ ok: boolean }>(`/api/collection-items/${id}/confirm`, { method: "POST" }),
   deleteItem: (id: number) => req<{ ok: boolean }>(`/api/collection-items/${id}`, { method: "DELETE" }),
+  setDetails: (id: number, body: ItemDetails) =>
+    req<{ item: CollectionItem }>(`/api/collection-items/${id}/details`, { method: "PATCH", ...json(body) }),
+  /** La tua foto per la carta: un file (già ridotto) oppure un URL https. */
+  setCustomImage: (lang: string, id: string, photo: Blob | string) =>
+    req<{ image: string }>(`/api/custom-images/${lang}/${encodeURIComponent(id)}`, typeof photo === "string"
+      ? { method: "PUT", ...json({ url: photo }) }
+      : { method: "PUT", headers: { "Content-Type": photo.type }, body: photo }),
+  deleteCustomImage: (lang: string, id: string) =>
+    req<{ ok: boolean }>(`/api/custom-images/${lang}/${encodeURIComponent(id)}`, { method: "DELETE" }),
 });
 
 export const api = makeApi(req);

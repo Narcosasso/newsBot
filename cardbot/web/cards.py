@@ -69,14 +69,21 @@ def marketplaces(card: dict[str, Any], en_card: dict[str, Any] | None, variant: 
 
 
 async def card_image(catalog: Catalog, lang: str, card: dict[str, Any]) -> str | None:
-    """Immagine della carta; se manca nella sua lingua, quella della stessa carta in un'altra lingua."""
+    """Immagine della carta. Catena: TCGdex nella sua lingua, TCGdex nella lingua "sorella" (inglese <-> italiano
+    per le internazionali, giapponese per le cinesi), Scrydex, pokemontcg.io (solo internazionali), poi nulla
+    (l'app mostra il segnaposto). La foto personale dell'utente ha la precedenza ed è applicata dall'API."""
     if card.get("image"):
         return card["image"]
-    fallback = "ja" if lang == ZH else ("en" if lang != "en" else None)
+    fallback = {ZH: "ja", "en": "it", "ja": None}.get(lang, "en")
     other = await catalog.get_card(fallback, card["id"]) if fallback else None
     if (other or {}).get("image"):
         return other["image"]
-    return await images.resolver.card(card["id"], lang)  # riserva: Scrydex (verificata)
+    scrydex = await images.resolver.card(card["id"], lang)  # Scrydex (verificata)
+    if scrydex or lang in ("ja", ZH):
+        return scrydex
+    total = ((card.get("set") or {}).get("cardCount") or {}).get("official")
+    return await images.resolver.pokemontcg(card["id"], (other or {}).get("name") if lang != "en" and other
+                                            else card.get("name", ""), card.get("localId", ""), total)
 
 
 async def card_detail(catalog: Catalog, prices: PriceService, lang: str, card_id: str) -> dict[str, Any] | None:

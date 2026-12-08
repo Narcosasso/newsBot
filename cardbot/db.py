@@ -7,7 +7,8 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import (
-    JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, create_engine,
+    JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint,
+    create_engine,
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
@@ -223,8 +224,31 @@ class CollectionItem(Base):
     target_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source: Mapped[str | None] = mapped_column(String(32))            # "app", "mydex"
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Dettagli della copia posseduta (tutti facoltativi tranne la condizione, NM se non indicata).
+    condition: Mapped[str] = mapped_column(String(4), default="NM", server_default="NM")  # MT NM EX GD LP PL PO
+    grading_company: Mapped[str | None] = mapped_column(String(16))  # PSA, BGS, CGC...; None = non gradata
+    grade: Mapped[str | None] = mapped_column(String(8))             # "10", "9.5"
+    purchase_price: Mapped[float | None] = mapped_column(Float)      # prezzo pagato per una copia, in euro
+    purchase_date: Mapped[date | None] = mapped_column(Date)
 
     collection: Mapped[Collection] = relationship(back_populates="items")
+
+
+class CustomImage(Base):
+    """Foto scelta dall'utente per una carta (caricata o da un URL): ha la precedenza su tutte le altre fonti."""
+
+    __tablename__ = "custom_images"
+    __table_args__ = (UniqueConstraint("user_id", "catalog_lang", "card_id", name="uq_custom_image_card"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    catalog_lang: Mapped[str] = mapped_column(String(8))
+    card_id: Mapped[str] = mapped_column(String(64))
+    url: Mapped[str | None] = mapped_column(String(500))          # URL esterno incollato...
+    data: Mapped[bytes | None] = mapped_column(LargeBinary)        # ...oppure la foto caricata (già ridotta dall'app)
+    content_type: Mapped[str | None] = mapped_column(String(32))
+    token: Mapped[str] = mapped_column(String(32), unique=True)    # nome casuale con cui si serve la foto caricata
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class PriceHistory(Base):

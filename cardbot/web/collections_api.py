@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import re
+from datetime import date
 from typing import Any, Callable
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
@@ -16,13 +17,14 @@ from cardbot import images
 from cardbot.collections.checklist import ChecklistError, ChecklistImporter, ChecklistPlan, parse_checklist
 from cardbot.collections.importer import CollectionImporter, ImportFormatError, parse_export
 from cardbot.collections.service import (
-    apply_checklist, apply_plan, collection_totals, get_or_create_collection, owned_card_ids, record_value,
-    refresh_items, upsert_item, value_history,
+    apply_checklist, apply_plan, collection_totals, get_or_create_collection, owned_card_ids, purchase_totals,
+    record_value, refresh_items, today, upsert_item, value_history,
 )
 from cardbot.accounts import wishlist_of
 from cardbot.db import Collection, CollectionItem, CollectionValue, User
 from cardbot.langs import LANGS, NAMES_IT
 from cardbot.rarity import rarity_it
+from cardbot.web.custom_images import apply_custom
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 VARIANTS = ("normal", "holo", "reverse")
@@ -50,6 +52,22 @@ class ChecklistBody(BaseModel):
     collection_id: int | None = None
 
 
+CONDITIONS = ("MT", "NM", "EX", "GD", "LP", "PL", "PO")   # scala di Cardmarket
+CONDITION_IT = {"MT": "Mint", "NM": "Near Mint", "EX": "Excellent", "GD": "Good", "LP": "Light Played",
+                "PL": "Played", "PO": "Poor"}
+GRADERS = ("PSA", "BGS", "CGC", "SGC", "ACE", "TAG", "PCA")
+GRADE_RE = re.compile(r"^(10|[1-9](\.5)?)$")
+
+
+class DetailsBody(BaseModel):
+    """Dettagli della copia posseduta. Si mandano tutti insieme: un campo vuoto toglie il dato."""
+    condition: str = "NM"
+    grading_company: str | None = None
+    grade: str | None = None
+    purchase_price: float | None = Field(default=None, ge=0, le=1_000_000)
+    purchase_date: date | None = None
+
+
 class TargetBody(BaseModel):
     target_price: float | None = Field(default=None, ge=0, le=100000)
 
@@ -63,12 +81,16 @@ def item_json(i: CollectionItem) -> dict[str, Any]:
         "total": round(i.unit_price * i.quantity, 2) if i.unit_price is not None else None,
         "needs_review": i.needs_review, "added_at": i.added_at.isoformat() if i.added_at else None,
         "dex_ids": [int(n) for n in (i.dex_ids or "").split(",") if n], "target_price": i.target_price,
+        "condition": i.condition or "NM", "grading_company": i.grading_company, "grade": i.grade,
+        "purchase_price": i.purchase_price,
+        "purchase_date": i.purchase_date.isoformat() if i.purchase_date else None,
     }
 
 
 VARIANT_IT = {"normal": "Normale", "holo": "Holo", "reverse": "Reverse holo"}
-EXPORT_COLUMNS = ("Nome", "Espansione", "Codice set", "Numero", "Totale set", "Lingua", "Variante", "Quantità",
-                  "Prezzo unitario (€)", "Valore (€)", "Rarità", "Da verificare", "Aggiunta il", "ID carta")
+EXPORT_COLUMNS = ("Nome", "Espansione", "Codice set", "Numero", "Totale set", "Lingua", "Variante", "Condizione",
+                  "Gradazione", "Quantità", "Prezzo unitario (€)", "Valore (€)", "Prezzo d'acquisto (€)",
+                  "Acquistata il", "Rarità", "Da verificare", "Aggiunta il", "ID carta")
 
 
 def _it_number(x: float | None) -> str:
@@ -87,8 +109,11 @@ def export_csv(col: Collection) -> str:
         w.writerow([
             i.name, i.set_name or "", i.set_id or "", number, total,
             NAMES_IT.get(i.lang, "Qualsiasi" if i.lang == "any" else i.lang), i.variant_label or VARIANT_IT.get(i.variant, i.variant),
+            CONDITION_IT.get(i.condition or "NM", i.condition),
+            f"{i.grading_company} {i.grade}" if i.grading_company else "",
             i.quantity, _it_number(i.unit_price),
             _it_number(i.unit_price * i.quantity if i.unit_price is not None else None),
+            _it_number(i.purchase_price), i.purchase_date.isoformat() if i.purchase_date else "",
             rarity_it(i.rarity), "sì" if i.needs_review else "", i.added_at.date().isoformat() if i.added_at else "",
             i.card_id,
         ])
@@ -150,7 +175,8 @@ def add_collection_routes(router: APIRouter, current_user: Callable, db: Callabl
                 "show_values": col.show_values, **collection_totals(col.items),
                 "history": history["points"], "history_estimated": history["estimated_cards"],
                 "history_estimated_until": history["estimated_until"],
-                "items": [item_json(i) for i in items],
+                "purchase": purchase_totals(col.items),
+                "items": apply_custom(session, user.id, with_symbols(session, [item_json(i) for i in items])),
                 "pending_prices": sum(1 for i in col.items if i.price_updated_at is None)}
 
     @router.get("/collections/{collection_id}/export.csv")
@@ -275,6 +301,31 @@ def add_collection_routes(router: APIRouter, current_user: Callable, db: Callabl
         session.commit()
         return {"item": item_json(item)}
 
+    @router.patch("/collection-items/{item_id}/details")
+    def set_details(item_id: int, body: DetailsBody, user: User = Depends(current_user),
+                    session: Session = Depends(db)) -> dict[str, Any]:
+        """Condizione, gradazione (casa e voto) e acquisto (prezzo per copia e data) della carta posseduta."""
+        item = session.get(CollectionItem, item_id)
+        if item is None or item.collection.user_id != user.id:
+            raise HTTPException(404, "Non trovato")
+        company = (body.grading_company or "").strip().upper() or None
+        grade = (body.grade or "").strip().replace(",", ".") or None
+        if body.condition not in CONDITIONS:
+            raise HTTPException(422, "Condizione non valida")
+        if company is not None and company not in GRADERS:
+            raise HTTPException(422, "Casa di gradazione non valida")
+        if (company is None) != (grade is None):
+            raise HTTPException(422, "Per una carta gradata servono sia la casa sia il voto")
+        if grade is not None and not GRADE_RE.match(grade):
+            raise HTTPException(422, "Voto non valido: da 1 a 10, anche con il mezzo punto")
+        if body.purchase_date is not None and not date(1996, 1, 1) <= body.purchase_date <= today():
+            raise HTTPException(422, "Data d'acquisto non valida")
+        item.condition, item.grading_company, item.grade = body.condition, company, grade
+        item.purchase_price = round(body.purchase_price, 2) if body.purchase_price is not None else None
+        item.purchase_date = body.purchase_date
+        session.commit()
+        return {"item": item_json(item)}
+
     @router.post("/collection-items/{item_id}/confirm")
     def confirm_item(item_id: int, user: User = Depends(current_user),
                      session: Session = Depends(db)) -> dict[str, Any]:
@@ -299,9 +350,18 @@ def add_collection_routes(router: APIRouter, current_user: Callable, db: Callabl
         return {"ok": True}
 
 
+def with_symbols(session: Session, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from cardbot.web.browse import set_symbols   # qui: browse importa già dalle collezioni
+    symbols = set_symbols(session, {r["catalog_lang"] for r in rows})
+    for r in rows:
+        r["set_symbol"] = symbols.get((r["catalog_lang"], r["set_id"]))
+    return rows
+
+
 def owned_for(session: Session, user: User, card_id: str, catalog_lang: str) -> list[dict[str, Any]]:
     """Copie della carta che possiedi, in tutte le collezioni."""
     rows = (session.query(CollectionItem).join(Collection)
             .filter(Collection.user_id == user.id, CollectionItem.card_id == card_id,
                     CollectionItem.catalog_lang == catalog_lang).all())
-    return [{**item_json(i), "collection_name": i.collection.name, "kind": i.collection.kind} for i in rows]
+    return apply_custom(session, user.id, [{**item_json(i), "collection_name": i.collection.name,
+                                            "kind": i.collection.kind} for i in rows])

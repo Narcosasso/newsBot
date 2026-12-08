@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, cached, type ChecklistResult, type CollectionDetail, type CollectionItem, type CollectionSummary, type ImportReport } from "../api";
-import { CATALOG_BADGE, date, dayMonth, LANG_CHIPS, pct, plural, price, trendClass } from "../format";
-import { openCard } from "../nav";
-import { CardImage, Header, Icon, SortBar, type SortOption, Spinner, sortBy } from "../ui";
+import { CATALOG_BADGE, CONDITIONS, date, dayMonth, flagFor, gain, LANG_CHIPS, pct, plural, price, trendClass } from "../format";
+import { COLLECTION_CHANGED, openCard } from "../nav";
+import { CardImage, Header, Icon, RarityMark, SortBar, type SortOption, Spinner, sortBy } from "../ui";
 import { ChecklistImport, ImportChooser } from "./ImportList";
 import { SettingsSheet } from "./Settings";
 import { TrackedList } from "./Tracked";
@@ -149,6 +149,10 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
   const load = () => api.collection(id).then(setData).catch((e) => setError((e as Error).message));
 
   useEffect(() => { load(); }, [id]);
+  useEffect(() => {
+    window.addEventListener(COLLECTION_CHANGED, load);
+    return () => window.removeEventListener(COLLECTION_CHANGED, load);
+  }, [id]);
   // Dopo un import i prezzi arrivano in qualche secondo: ricarico finché non ci sono tutti.
   useEffect(() => {
     if (!data?.pending_prices) return;
@@ -213,6 +217,17 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
             <span class={`trend ${trendClass(change)}`}>{pct(change)} <small>dal {date(first.day)}</small></span>
           )}
         </div>
+        {data.purchase && (() => {
+          const p = data.purchase;
+          const g = gain(p.value, p.value - p.gain);
+          return (
+            <p class="value-gain">
+              Spesa {price(p.spent)} per {plural(p.cards, "carta", "carte")}
+              {p.cards - p.unpriced > 0 && <> · <strong class={g.cls}>{g.text}</strong></>}
+              {p.unpriced > 0 && <small> ({plural(p.unpriced, "carta", "carte")} senza prezzo di oggi non confrontate)</small>}
+            </p>
+          );
+        })()}
         <PriceChart points={data.history} height={90} />
         {data.history.length > 1 && (
           <p class="value-note">Le carte che hai oggi, ai prezzi di ogni giorno.
@@ -287,11 +302,19 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
           <button class="tile" onClick={() => openCard(i.catalog_lang, i.card_id)}>
             <div class="tile-img">
               <CardImage src={i.image} alt={i.name} sub={i.number_label} />
+              <span class="lang-flag" title={`Lingua: ${i.lang}`}>{flagFor(i.lang)}</span>
               {i.quantity > 1 && <span class="qty">×{i.quantity}</span>}
               {i.needs_review && <span class="flag-review">?</span>}
+              <span class={`cond ${i.grading_company ? "graded" : ""}`}
+                title={i.grading_company ? "Carta gradata" : CONDITIONS.find((c) => c.code === i.condition)?.label}>
+                {i.grading_company ? `${i.grading_company} ${i.grade}` : i.condition}
+              </span>
             </div>
             <span class="tile-name">{i.name}</span>
             <span class="tile-sub">
+              {i.set_symbol && <img class="set-symbol" src={i.set_symbol} alt="" loading="lazy" decoding="async"
+                onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />}
+              <RarityMark value={i.rarity} />
               {CATALOG_BADGE[i.catalog_lang] && <span class="badge">{CATALOG_BADGE[i.catalog_lang]}</span>}
               {i.number_label ?? ""}
             </span>

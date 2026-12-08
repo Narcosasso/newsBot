@@ -32,6 +32,8 @@ def image_url(base: str | None, quality: str = "low") -> str | None:
         return None
     if images.is_scrydex(base):
         return images.sized(base, quality)
+    if images.is_pokemontcg(base):
+        return images.ptcg_sized(base, quality)
     return f"{base}/{quality}.webp"
 
 

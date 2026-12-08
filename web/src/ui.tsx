@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { openCard } from "./nav";
 import type { CardSummary } from "./api";
-import { CATALOG_BADGE } from "./format";
+import { CATALOG_BADGE, rarity, rarityIcon } from "./format";
 
 const PATHS: Record<string, ComponentChildren> = {
   search: (<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>),
@@ -77,6 +77,12 @@ export function CardImage({ src, alt, sub, class: cls = "" }: { src: string | nu
       <span class="ph-note">Foto non disponibile</span>
     </div>
   );
+}
+
+/** Simbolo della rarità (● ◆ ★…), con il nome italiano come titolo. */
+export function RarityMark({ value }: { value: string | null | undefined }) {
+  const icon = rarityIcon(value);
+  return icon ? <span class={`rarity-mark ${icon.tone}`} title={rarity(value)}>{icon.glyph}</span> : null;
 }
 
 export function CardTile({ card, dimMissing = false, hideSet = false }: { card: CardSummary; dimMissing?: boolean; hideSet?: boolean }) {

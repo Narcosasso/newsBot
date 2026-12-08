@@ -63,6 +63,11 @@ test("collezione: valore, grafico, carte", async ({ page }) => {
   await expect(page.locator(".grid .tile")).toHaveCount(4);
   await expect(page.locator(".grid .tile", { hasText: "Flabébé" })).toContainText("—");
   await expect(page.locator(".grid .tile", { hasText: "Palkia" })).toContainText("022/30");
+  // Etichette: gradazione o condizione, bandiera; spesa e guadagno delle carte con il prezzo d'acquisto.
+  await expect(page.locator(".grid .tile", { hasText: "199/165" }).locator(".cond")).toHaveText("PSA 10");
+  await expect(page.locator(".grid .tile", { hasText: "006/165" }).locator(".cond")).toHaveText("EX");
+  await expect(page.locator(".value-gain")).toContainText("Spesa 254,00");
+  await expect(page.locator(".value-gain .up")).toContainText("+58,81");
   await noSideScroll(page);
 });
 
@@ -73,6 +78,8 @@ test("pagina carta: prezzi e numero; carta inesistente", async ({ page, expected
   await expect(page.locator("h1.sheet-title")).toHaveText("Charizard ex");
   await expect(page.locator(".panel h2", { hasText: "Prezzi" })).toBeVisible();
   await expect(page.locator(".card-meta")).toContainText("199/165");
+  await expect(page.locator(".owned-tags")).toContainText("PSA 10");
+  await expect(page.getByRole("button", { name: "Usa una tua foto" })).toBeVisible();
   await noSideScroll(page);
 
   await page.goto("/#/card/en/nope-999");

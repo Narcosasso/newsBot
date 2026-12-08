@@ -74,11 +74,15 @@ def catalog() -> FakeCatalog:
 
 @pytest.fixture(autouse=True)
 def no_external_images(monkeypatch, request):
-    """Nei test niente richieste a Scrydex: le foto di riserva risultano assenti."""
+    """Nei test niente richieste a Scrydex né a pokemontcg.io: le foto di riserva risultano assenti."""
     from cardbot import images
 
     async def absent(base):
         return False
 
+    async def no_ptcg(*args):
+        return None
+
     if request.module.__name__ != "tests.test_images":
         monkeypatch.setattr(images.resolver, "check", absent)
+        monkeypatch.setattr(images.resolver, "pokemontcg", no_ptcg)

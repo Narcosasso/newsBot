@@ -1,9 +1,11 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, cached, type Analysis, type CardDetail, type CollectionSummary, type Graded, type OwnedItem, type PriceGroup,
   type TrackingInfo } from "../api";
-import { CATALOG_BADGE, date, LANG_CHIPS, pct, plural, price, rarity, STAGE_IT, trendClass, TYPE_IT } from "../format";
+import { CATALOG_BADGE, CONDITIONS, date, flagFor, gain, GRADERS, GRADES, LANG_CHIPS, pct, plural, price, rarity, STAGE_IT,
+  trendClass, TYPE_IT } from "../format";
 import { CardImage, Icon, Spinner } from "../ui";
 import { PriceChart } from "../chart";
+import { collectionChanged } from "../nav";
 import { searchFor } from "./Search";
 
 export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: string; onClose: () => void }) {
@@ -12,6 +14,7 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
   const [vIdx, setVIdx] = useState(0);
   const [graded, setGraded] = useState<Graded | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [photoSheet, setPhotoSheet] = useState(false);
 
   useEffect(() => {
     setDetail(cached.card(lang, id) ?? null);
@@ -58,6 +61,13 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
         <button class="round" onClick={share} disabled={!detail} aria-label="Condividi"><Icon name="share" /></button>
       </div>
 
+      {photoSheet && detail && <PhotoSheet detail={detail} onClose={() => setPhotoSheet(false)} onDone={(msg) => {
+        setPhotoSheet(false);
+        flash(msg);
+        collectionChanged();
+        api.card(lang, id).then(setDetail).catch(() => {});
+      }} />}
+
       <div class="sheet-body">
         {error && !detail && (
           <div class="empty">
@@ -82,6 +92,12 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
               {detail.image_from_other_lang && (
                 <p class="hero-note">Foto della versione {detail.catalog_lang === "zh-tw" ? "giapponese" : "inglese"}: quella in questa lingua non è disponibile.</p>
               )}
+              {detail.custom_image && <p class="hero-note">La tua foto</p>}
+              <div class="photo-actions">
+                <button class="btn ghost" onClick={() => setPhotoSheet(true)}>
+                  <Icon name="edit" size={16} /> {detail.custom_image ? "Cambia la tua foto" : "Usa una tua foto"}
+                </button>
+              </div>
             </div>
           </div>
           <div class="card-main">
@@ -131,11 +147,13 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
 
             <OwnedPanel detail={detail} onChanged={(owned, msg) => {
               setDetail({ ...detail, owned });
+              collectionChanged();
               if (msg) flash(msg);
             }} />
 
             <WishPanel detail={detail} variant={variant?.variant ?? "holo"} onChanged={(owned, msg) => {
               setDetail({ ...detail, owned });
+              collectionChanged();
               if (msg) flash(msg);
             }} />
 
@@ -411,7 +429,6 @@ function withTcgplayer(links: { name: string; url: string }[], graded: Graded | 
 }
 
 const ADD_LANGS = [...LANG_CHIPS, { code: "ko", label: "KOR", flag: "🇰🇷" }, { code: "zh", label: "CIN", flag: "🇨🇳" }];
-const flagFor = (code: string) => ADD_LANGS.find((l) => l.code === code)?.flag ?? code.toUpperCase();
 
 function OwnedPanel({ detail, onChanged }: {
   detail: CardDetail; onChanged: (owned: OwnedItem[], msg?: string) => void;
@@ -425,6 +442,7 @@ function OwnedPanel({ detail, onChanged }: {
   const [colId, setColId] = useState<number | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
   const owned = (detail.owned ?? []).filter((o) => o.kind !== "wishlist");
   const label = (v: string) => detail.variants.find((x) => x.variant === v)?.label ?? v;
 
@@ -475,6 +493,22 @@ function OwnedPanel({ detail, onChanged }: {
             <div class="muted small">
               {o.collection_name}{o.unit_price !== null ? ` · ${price(o.unit_price)} cad.` : ""}
             </div>
+            <div class="owned-tags">
+              {o.grading_company
+                ? <span class="tag gold">{o.grading_company} {o.grade}</span>
+                : <span class="tag" title={CONDITIONS.find((c) => c.code === o.condition)?.label}>{o.condition}</span>}
+              {o.purchase_price !== null && (
+                <span class="tag">Pagata {price(o.purchase_price)}{o.purchase_date ? ` il ${date(o.purchase_date)}` : ""}</span>
+              )}
+              {o.purchase_price !== null && o.unit_price !== null && (() => {
+                const g = gain(o.unit_price * o.quantity, o.purchase_price * o.quantity);
+                return <span class={`tag ${g.cls}`}>{g.text}</span>;
+              })()}
+            </div>
+            {o.grading_company && <div class="muted small">Il prezzo è quello della carta non gradata.</div>}
+            {editing !== o.id && (
+              <button class="mini" onClick={() => setEditing(o.id)}><Icon name="edit" size={14} /> Condizione e acquisto</button>
+            )}
             {o.variant_label && <div class="muted small">Prezzo della versione senza «{o.variant_label}»: non ha un prezzo separato.</div>}
             {o.needs_review && (
               <div class="review-box">
@@ -491,6 +525,10 @@ function OwnedPanel({ detail, onChanged }: {
             <span>{o.quantity}</span>
             <button onClick={() => change(o, o.quantity + 1)} disabled={busy} aria-label="Una in più"><Icon name="plus" size={16} /></button>
           </div>
+          {editing === o.id && <DetailsForm item={o} onCancel={() => setEditing(null)} onSaved={(item) => {
+            setEditing(null);
+            onChanged(owned.map((x) => (x.id === item.id ? { ...x, ...item } : x)), "Dettagli salvati");
+          }} />}
         </div>
       ))}
       {!adding && <button class="btn ghost" onClick={() => setAdding(true)}><Icon name="plus" size={18} /> Aggiungi alla collezione</button>}
@@ -527,6 +565,140 @@ function OwnedPanel({ detail, onChanged }: {
         </>
       )}
     </section>
+  );
+}
+
+/** Condizione, gradazione e acquisto di una copia posseduta. */
+function DetailsForm({ item, onSaved, onCancel }: {
+  item: OwnedItem; onSaved: (item: OwnedItem) => void; onCancel: () => void;
+}) {
+  const [condition, setCondition] = useState(item.condition || "NM");
+  const [company, setCompany] = useState(item.grading_company ?? "");
+  const [grade, setGrade] = useState(item.grade ?? "10");
+  const [paid, setPaid] = useState(item.purchase_price !== null ? String(item.purchase_price).replace(".", ",") : "");
+  const [when, setWhen] = useState(item.purchase_date ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    const raw = paid.trim();   // "1.234,50" e "12,50" all'italiana, ma anche "12.50"
+    const amount = raw ? Number(raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw) : null;
+    if (amount !== null && (!Number.isFinite(amount) || amount < 0)) {
+      setError("Prezzo d'acquisto non valido");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.setDetails(item.id, { condition, grading_company: company || null, grade: company ? grade : null,
+        purchase_price: amount, purchase_date: when || null });
+      onSaved({ ...item, ...r.item });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div class="details-form">
+      <label>Condizione
+        <select class="input" value={condition} onChange={(e) => setCondition((e.target as HTMLSelectElement).value)}>
+          {CONDITIONS.map((c) => <option value={c.code}>{c.code} · {c.label}</option>)}
+        </select>
+      </label>
+      <div class="two">
+        <label>Gradazione
+          <select class="input" value={company} onChange={(e) => setCompany((e.target as HTMLSelectElement).value)}>
+            <option value="">Non gradata</option>
+            {GRADERS.map((g) => <option value={g}>{g}</option>)}
+          </select>
+        </label>
+        <label>Voto
+          <select class="input" value={grade} disabled={!company} onChange={(e) => setGrade((e.target as HTMLSelectElement).value)}>
+            {GRADES.map((g) => <option value={g}>{g.replace(".", ",")}</option>)}
+          </select>
+        </label>
+      </div>
+      <div class="two">
+        <label>Pagata (€ a copia)
+          <input class="input" inputMode="decimal" placeholder="es. 12,50" value={paid}
+            onInput={(e) => setPaid((e.target as HTMLInputElement).value)} />
+        </label>
+        <label>Il
+          <input class="input" type="date" value={when} max={new Date().toISOString().slice(0, 10)}
+            onInput={(e) => setWhen((e.target as HTMLInputElement).value)} />
+        </label>
+      </div>
+      {error && <p class="error">{error}</p>}
+      <div class="row gap">
+        <button class="btn primary grow" onClick={save} disabled={busy}>{busy ? "Salvo…" : "Salva"}</button>
+        <button class="btn ghost" onClick={onCancel}>Annulla</button>
+      </div>
+    </div>
+  );
+}
+
+/** Riduce la foto sul telefono prima dell'invio: lato lungo 900 px, JPEG. Sta sotto il limite del server. */
+async function shrink(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Foto non leggibile"))), "image/jpeg", 0.85));
+}
+
+/** La tua foto per la carta: caricata dal telefono o da un indirizzo; vale ovunque compaia la carta. */
+function PhotoSheet({ detail, onClose, onDone }: { detail: CardDetail; onClose: () => void; onDone: (msg: string) => void }) {
+  const [url, setUrl] = useState(detail.custom_image?.startsWith("https://") ? detail.custom_image : "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (job: () => Promise<unknown>, msg: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await job();
+      onDone(msg);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const upload = (file: File | undefined) => file && run(async () =>
+    api.setCustomImage(detail.catalog_lang, detail.id, await shrink(file)), "Foto salvata");
+
+  return (
+    <div class="modal" onClick={onClose}>
+      <div class="modal-card" onClick={(e) => e.stopPropagation()}>
+        <h2>La tua foto</h2>
+        <p class="muted">Vale per questa carta ovunque nell'app, al posto di quella del catalogo.</p>
+        <label class="btn primary">
+          <Icon name="upload" size={18} /> {busy ? "Salvo…" : "Carica una foto"}
+          <input type="file" accept="image/*" hidden disabled={busy}
+            onChange={(e) => upload((e.target as HTMLInputElement).files?.[0])} />
+        </label>
+        <p class="muted small">Oppure incolla l'indirizzo di un'immagine (https://…)</p>
+        <div class="row gap">
+          <input class="input" type="url" inputMode="url" placeholder="https://…" value={url}
+            onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
+          <button class="btn ghost" disabled={busy || !url.trim()}
+            onClick={() => run(() => api.setCustomImage(detail.catalog_lang, detail.id, url.trim()), "Foto salvata")}>Usa</button>
+        </div>
+        {detail.custom_image && (
+          <button class="btn ghost danger" disabled={busy}
+            onClick={() => run(() => api.deleteCustomImage(detail.catalog_lang, detail.id), "Torna la foto del catalogo")}>
+            <Icon name="trash" size={18} /> Togli la tua foto
+          </button>
+        )}
+        {error && <p class="error">{error}</p>}
+        <button class="btn ghost" onClick={onClose}>Chiudi</button>
+      </div>
+    </div>
   );
 }
 

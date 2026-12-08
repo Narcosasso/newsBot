@@ -232,6 +232,27 @@ def collection_totals(items: list[CollectionItem]) -> dict[str, Any]:
     }
 
 
+def purchase_totals(items: list[CollectionItem]) -> dict[str, Any] | None:
+    """Spesa e guadagno/perdita delle carte con un prezzo d'acquisto (None se non ce n'è nessuna).
+
+    Il guadagno confronta solo le carte che hanno sia il prezzo pagato sia un prezzo di mercato oggi.
+    """
+    bought = [i for i in items if i.purchase_price is not None]
+    if not bought:
+        return None
+    priced = [i for i in bought if i.unit_price is not None]
+    spent_priced = sum(i.purchase_price * i.quantity for i in priced)
+    value = sum(i.unit_price * i.quantity for i in priced)
+    return {
+        "cards": sum(i.quantity for i in bought),
+        "spent": round(sum(i.purchase_price * i.quantity for i in bought), 2),
+        "value": round(value, 2),
+        "gain": round(value - spent_priced, 2),
+        "gain_pct": round((value - spent_priced) / spent_priced, 4) if spent_priced else None,
+        "unpriced": sum(i.quantity for i in bought if i.unit_price is None),
+    }
+
+
 def value_history(session: Session, items: list[CollectionItem], since: date | None = None) -> dict[str, Any]:
     """Andamento del valore delle carte che possiedi oggi, ai prezzi di ogni giorno dello storico.
 

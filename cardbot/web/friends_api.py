@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
+from sqlalchemy.orm import object_session as session_of
 
 from cardbot.accounts import (
     PIN_RE, are_friends, befriend, display_name, hash_pin, user_by_pin, wishlist_of,
@@ -18,6 +19,7 @@ from cardbot.collections.service import collection_totals, get_or_create_collect
 from cardbot.db import Collection, CollectionItem, Friendship, Invite, Trade, User, utcnow
 from cardbot.trades import TradeError, act, create_trade, needs_my_action, trade_json
 from cardbot.web.collections_api import item_json
+from cardbot.web.custom_images import apply_custom
 
 INVITE_DAYS = 7
 
@@ -90,8 +92,15 @@ def add_friend_routes(router: APIRouter, current_user: Callable, db: Callable, c
         you.sort(key=lambda i: (i.quantity <= 1, i.name))
         return {"they_have": they, "you_have": you}
 
-    def public_item(i: CollectionItem, show_values: bool) -> dict[str, Any]:
+    def their_item(i: CollectionItem) -> dict[str, Any]:
+        """Carta di un amico: con la sua foto personale, mai quanto l'ha pagata né quando."""
         d = item_json(i)
+        d["purchase_price"] = d["purchase_date"] = None
+        apply_custom(session_of(i), i.collection.user_id, [d])
+        return d
+
+    def public_item(i: CollectionItem, show_values: bool) -> dict[str, Any]:
+        d = their_item(i)
         if not show_values:
             d["unit_price"] = d["total"] = None
         return d
@@ -208,7 +217,7 @@ def add_friend_routes(router: APIRouter, current_user: Callable, db: Callable, c
         m = matches(session, user, friend.id)
         # Nello scambio i prezzi di mercato servono a capire se è equilibrato: sono quelli pubblici di Cardmarket.
         return {"friend": display_name(friend, c.settings),
-                "they_have": [item_json(i) for i in m["they_have"]],
+                "they_have": [their_item(i) for i in m["they_have"]],
                 "you_have": [item_json(i) for i in m["you_have"]]}
 
     @router.get("/friends/{friend_id}/tradeable")
@@ -217,7 +226,7 @@ def add_friend_routes(router: APIRouter, current_user: Callable, db: Callable, c
         friend_or_404(session, user, friend_id)
         theirs = visible_items(session, friend_id, "collection")
         mine = my_items(session, user.id, "collection")
-        return {"theirs": [item_json(i) for i in sorted(theirs, key=lambda i: i.name)],
+        return {"theirs": [their_item(i) for i in sorted(theirs, key=lambda i: i.name)],
                 "mine": [item_json(i) for i in sorted(mine, key=lambda i: (i.quantity <= 1, i.name))]}
 
     # --- privacy delle proprie collezioni ---------------------------------------------------------------------

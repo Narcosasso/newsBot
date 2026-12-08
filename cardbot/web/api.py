@@ -27,6 +27,7 @@ from cardbot.web.browse import add_browse_routes, owned_by_card
 from cardbot.web.friends_api import add_friend_routes
 from cardbot.web.push_api import add_push_routes
 from cardbot.web.collections_api import add_collection_routes, owned_for
+from cardbot.web.custom_images import add_custom_image_routes, apply_custom, custom_map
 from cardbot.web.search import image_url, search, summary
 
 COOKIE = "pv_session"
@@ -150,16 +151,18 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
         cards = await search(c.catalog, c.matcher, q[:100], lang)
         with c.sessions() as session:
             mine = owned_by_card(session, user)
-        for card in cards:
-            card["owned"] = mine.get((card["catalog_lang"], card["id"]), 0)
+            for card in cards:
+                card["owned"] = mine.get((card["catalog_lang"], card["id"]), 0)
+            apply_custom(session, user.id, cards, id_key="id")
         return {"cards": cards}
 
     @router.get("/recent")
     def recent(user: User = Depends(current_user), session: Session = Depends(db)) -> dict[str, Any]:
         rows = (session.query(RecentView).filter_by(user_id=user.id).order_by(RecentView.viewed_at.desc())
                 .limit(MAX_RECENT).all())
-        return {"cards": [{"id": r.card_id, "catalog_lang": r.catalog_lang, "name": r.name, "image": r.image,
-                           "set_name": r.set_name} for r in rows]}
+        cards = [{"id": r.card_id, "catalog_lang": r.catalog_lang, "name": r.name, "image": r.image,
+                  "set_name": r.set_name} for r in rows]
+        return {"cards": apply_custom(session, user.id, cards, id_key="id")}
 
     @router.get("/cards/{lang}/{card_id}")
     async def card(lang: str, card_id: str, user: User = Depends(current_user), session: Session = Depends(db),
@@ -170,7 +173,12 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
         _remember(session, user, detail)
         detail["tracking"] = _tracking_for(session, user, card_id, lang)
         detail["owned"] = owned_for(session, user, card_id, lang)
-        if not detail["image"]:  # il catalogo non ha la foto: quella salvata in collezione (es. dal file importato)
+        mine = custom_map(session, user.id, [(detail["catalog_lang"], detail["id"])])
+        detail["custom_image"] = mine.get((detail["catalog_lang"], detail["id"]))
+        if detail["custom_image"]:  # la tua foto vince su tutte le altre fonti
+            detail["image"] = detail["image_small"] = detail["custom_image"]
+            detail["image_from_other_lang"] = False
+        elif not detail["image"]:  # il catalogo non ha la foto: quella salvata in collezione (es. dal file importato)
             photo = next((o["image"] for o in detail["owned"] if o["image"]), None)
             detail["image_small"] = photo
             detail["image"] = images.sized(photo, "high") if images.is_scrydex(photo) else photo
@@ -276,6 +284,7 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
         return {"ok": True}
 
     add_collection_routes(router, current_user, db, container)
+    add_custom_image_routes(router, current_user, db, container)
     add_browse_routes(router, current_user, db, container)
     add_push_routes(router, current_user, db, container)
     add_friend_routes(router, current_user, db, container, start_session, guard)

@@ -18,6 +18,7 @@ from cardbot import images
 from cardbot.catalog.base import Catalog
 from cardbot.collections.service import refresh_items
 from cardbot.db import Collection, CollectionItem, JobState, User, utcnow
+from cardbot.web.custom_images import apply_custom
 from cardbot.web.search import ZH, fill_missing_images, summary
 
 log = logging.getLogger(__name__)
@@ -42,6 +43,18 @@ async def build_series(catalog: Catalog, cl: str) -> list[dict[str, Any]]:
                         "release_date": (d or {}).get("releaseDate"), "sets": sets})
     # Dalla serie più recente; "Varie" (promo e speciali) in fondo.
     out.sort(key=lambda s: (s["id"] == "misc", -(int((s["release_date"] or "0")[:4] or 0))))
+    return out
+
+
+def set_symbols(session: Session, langs: set[str]) -> dict[tuple[str, str], str]:
+    """(catalog_lang, set_id) -> simbolo dell'espansione, dalla copia salvata dell'elenco (nessuna richiesta)."""
+    out = {}
+    for cl in langs:
+        series, _ = load_series(session, cl)
+        for s in series or []:
+            for x in s["sets"]:
+                if x.get("symbol"):
+                    out[(cl, x["id"])] = x["symbol"]
     return out
 
 
@@ -145,6 +158,7 @@ def add_browse_routes(router: APIRouter, current_user: Callable, db: Callable, c
         cards = await fill_missing_images(c.catalog, [summary(x, cl, detail) for x in detail.get("cards") or []])
         for card in cards:
             card["owned"] = qty.get(card["id"], 0)
+        apply_custom(session, user.id, cards, id_key="id")
         count = detail.get("cardCount") or {}
         return {
             "id": detail["id"], "catalog_lang": cl, "name": detail.get("name"),

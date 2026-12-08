@@ -161,7 +161,15 @@ Cosa fa oggi (fase 1):
 - **Collezione**: le carte che possiedi, con quantità, variante e lingua di stampa; valore totale (prezzo di mercato
   Cardmarket di ogni carta) e andamento giorno per giorno; ordinamento per valore, nome, set o data, filtro per
   lingua e ricerca. Più collezioni: dal menu *⋯* del valore aggiorni prezzi e foto, esporti, rinomini o elimini.
-  Accanto, le carte che segui per gli avvisi;
+  Accanto, le carte che segui per gli avvisi. Ogni carta porta le sue etichette: bandiera della lingua, condizione
+  (o casa e voto se è gradata, in oro), quantità, simbolo dell'espansione e rarità (● comune, ◆ non comune, ★ rara;
+  in oro le illustrazioni e le iper rare);
+- **Condizione, gradazione e acquisto**: nella scheda carta, *Nella tua collezione* → *Condizione e acquisto*.
+  Condizione come su Cardmarket (MT, NM, EX, GD, LP, PL, PO; NM se non indicata), casa di gradazione (PSA, BGS,
+  CGC, SGC, ACE, TAG, PCA) e voto da 1 a 10 con il mezzo punto, prezzo pagato per copia e data. Il prezzo di
+  mercato resta quello della carta non gradata, e la scheda lo dice. Gli amici non vedono mai quanto hai pagato;
+- **Guadagno sulla spesa**: sotto il valore della collezione, «Spesa X € per N carte» e il guadagno o la perdita;
+  il confronto usa solo le carte che hanno sia il prezzo pagato sia un prezzo di mercato oggi;
 - **Grafico del valore**: mostra le carte che hai **oggi** ai prezzi di ogni giorno dello storico, così una carta
   appena aggiunta non sembra un guadagno. Nei giorni in cui una carta non ha ancora un prezzo conta al suo primo
   prezzo noto (se manca un giorno in mezzo, all'ultimo prezzo noto): sotto il grafico è scritto «N carte con
@@ -169,7 +177,8 @@ Cosa fa oggi (fase 1):
   uguale al totale mostrato in alto; le carte senza alcun prezzo Cardmarket non contano, come nel totale;
 - **Esporta in CSV**: menu *⋯* → *Esporta in CSV (Excel)*. Separatore `;`, decimali con la virgola, UTF-8: si apre
   direttamente in Excel italiano. Numero e totale del set stanno in due colonne (Excel trasformerebbe «5/15» in una
-  data); le carte senza prezzo hanno la cella vuota, non 0; la rarità è in italiano, come nell'app;
+  data); le carte senza prezzo hanno la cella vuota, non 0; la rarità è in italiano, come nell'app; ci sono anche
+  condizione, gradazione, prezzo e data d'acquisto;
 - **Import da MyDex**: in Collezione tocca l'icona con la freccia in su e scegli il file JSON esportato da MyDex.
   Set e numeri vengono abbinati al catalogo TCGdex; le carte abbinate solo per nome (es. ristampe con un'altra
   numerazione) sono segnate «da verificare» e le confermi dalla scheda; quelle non trovate vengono elencate, mai
@@ -199,12 +208,20 @@ Cosa fa oggi (fase 1):
   valore delle carte filtrate. In Espansioni: uscita, nome, completamento, carte che hai; nel set ricerca per nome o
   numero e ordine per numero, nome o prima quelle che hai. In Cerca il filtro *✓ Che ho*; nel Pokédex per numero,
   nome o carte possedute;
+- **La tua foto**: nella scheda carta, *Usa una tua foto* → carica una foto dal telefono (ridotta a 900 px prima
+  dell'invio) o incolla un indirizzo https. Vale per quella carta ovunque nell'app (collezione, ricerca,
+  espansioni, recenti; gli amici la vedono nella tua collezione) e ha la precedenza su tutte le altre fonti.
+  Le foto caricate stanno nel database (Cloud Run non ha un disco permanente), massimo 1,5 MB, solo JPEG, PNG o
+  WebP veri; si servono solo a chi ha fatto l'accesso. *Togli la tua foto* riporta quella del catalogo;
 - **Foto e loghi mancanti**: TCGdex non ha le foto di alcune carte (promo, set nuovissimi, molte giapponesi e
-  cinesi) né i loghi di 60 set internazionali e di tutti i giapponesi. Per queste l'app usa le immagini pubbliche
-  di Scrydex (le stesse di MyDex), verificando che esistano davvero (per le mancanti Scrydex mostra il retro di una
-  carta, che viene scartato); se non c'è nulla compare il codice del set e, per le carte, un riquadro con nome,
-  numero e set. Se Scrydex non risponde la foto già salvata resta (prima veniva tolta), e il job cerca di nuovo
-  la foto delle carte che non ce l'hanno;
+  cinesi) né i loghi di 60 set internazionali e di tutti i giapponesi. Catena delle foto, nell'ordine: la tua
+  foto, TCGdex nella lingua della carta, TCGdex nella lingua "sorella" (inglese/italiano per le internazionali,
+  giapponese per le cinesi), le immagini pubbliche di Scrydex (le stesse di MyDex, verificando che esistano
+  davvero: per le mancanti Scrydex mostra il retro di una carta, che viene scartato), poi per le sole carte
+  internazionali l'API pubblica di pokemontcg.io (nome e numero, tenendo solo la carta del set con lo stesso
+  totale stampato; senza chiave). Se non c'è nulla compare un riquadro con nome, numero e set. Se Scrydex o
+  pokemontcg.io non rispondono la foto già salvata resta, e il job cerca di nuovo la foto delle carte che non ce
+  l'hanno;
 - **Amici e scambi** (scheda *Amici*):
   - *Invita un amico* (➕ in Amici o in Impostazioni) crea un link valido 7 giorni per una persona: chi lo apre
     sceglie nome e PIN (6-12 cifre, diverso da quello degli altri) e ha subito il suo account, già vostro amico.
@@ -605,3 +622,8 @@ alembic revision --autogenerate -m "descrizione"
 ```
 
 Il test `tests/test_migrations.py` fallisce se migrazioni e modelli non coincidono.
+
+La migrazione `0008` (dicembre 2026) aggiunge solo colonne e una tabella: condizione (NM per tutte le carte già in
+collezione), gradazione, prezzo e data d'acquisto su `collection_items`, e `custom_images` per le tue foto.
+`tests/test_fase2.py` parte da un database allo schema `0007` con carte vere, lo aggiorna e controlla che
+collezione, quantità, foto e valori si leggano come prima; poi torna indietro senza perdere righe.

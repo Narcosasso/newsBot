@@ -79,3 +79,38 @@ export function rarity(value: string | null | undefined): string {
 
 /** Bandiera del catalogo della carta: le internazionali non hanno badge. */
 export const CATALOG_BADGE: Record<string, string> = { ja: "JP", "zh-tw": "CN" };
+
+/** Bandiera della lingua di stampa di una carta posseduta. */
+const FLAGS: Record<string, string> = { ...Object.fromEntries(LANG_CHIPS.map((l) => [l.code, l.flag])), ko: "🇰🇷", zh: "🇨🇳" };
+export const flagFor = (code: string) => FLAGS[code] ?? code.toUpperCase();
+
+/** Condizioni come su Cardmarket (la sigla resta quella internazionale, il nome è nel titolo). */
+export const CONDITIONS: { code: string; label: string }[] = [
+  { code: "MT", label: "Mint" }, { code: "NM", label: "Near Mint" }, { code: "EX", label: "Excellent" },
+  { code: "GD", label: "Good" }, { code: "LP", label: "Light Played" }, { code: "PL", label: "Played" },
+  { code: "PO", label: "Poor" },
+];
+export const GRADERS = ["PSA", "BGS", "CGC", "SGC", "ACE", "TAG", "PCA"];
+export const GRADES = ["10", "9.5", "9", "8.5", "8", "7.5", "7", "6.5", "6", "5.5", "5", "4.5", "4", "3.5", "3", "2.5", "2", "1.5", "1"];
+
+/** Simbolo della rarità come sulle carte: ● comune, ◆ non comune, ★ rara; le illustrazioni e le iper in oro. */
+export function rarityIcon(value: string | null | undefined): { glyph: string; tone: "" | "silver" | "gold" } | null {
+  const r = (value ?? "").trim().toLowerCase();
+  if (!r || r === "none") return null;
+  if (r === "common") return { glyph: "●", tone: "" };
+  if (r === "uncommon") return { glyph: "◆", tone: "" };
+  if (r === "promo") return { glyph: "P", tone: "" };
+  if (r === "double rare") return { glyph: "★★", tone: "" };
+  if (r === "ultra rare" || r === "shiny ultra rare") return { glyph: "★★", tone: "silver" };
+  if (r === "illustration rare" || r === "shiny rare") return { glyph: "★", tone: "gold" };
+  if (r === "special illustration rare") return { glyph: "★★", tone: "gold" };
+  if (r.includes("hyper") || r === "secret rare") return { glyph: "★★★", tone: "gold" };
+  return { glyph: "★", tone: "" };
+}
+
+/** Variazione rispetto al prezzo pagato: "+3,20 € (+25%)". */
+export function gain(value: number, spent: number): { text: string; cls: string } {
+  const diff = value - spent;
+  const pctText = spent > 0 ? ` (${diff >= 0 ? "+" : ""}${Math.round((diff / spent) * 100)}%)` : "";
+  return { text: `${diff >= 0 ? "+" : "−"}${price(Math.abs(diff))}${pctText}`, cls: diff > 0 ? "up" : diff < 0 ? "down" : "" };
+}
