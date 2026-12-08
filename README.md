@@ -605,10 +605,14 @@ Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.
 1. immagine nuova e, con `gcp.sh`, revisione nuova del servizio **senza traffico**;
 2. job `cardbot-poll` sull'immagine nuova;
 3. migrazioni, bloccanti: `gcloud run jobs execute cardbot-poll --args=alembic,upgrade,head --wait`; se falliscono
-   il deploy si ferma;
+   il deploy si ferma. Su Postgres prendono un *advisory lock*: se intanto sta migrando qualcun altro (il job
+   notturno, un altro deploy) aspettano che finisca e poi trovano lo schema già aggiornato;
 4. (GitHub) revisione nuova del servizio senza traffico, con l'etichetta `candidata`;
-5. `/health` della revisione nuova: risponde 503 se il database non è alla versione delle migrazioni del codice
-   (o non risponde); dopo un minuto di 503 il deploy si ferma;
+5. `/health` della revisione nuova (ogni tentativo al massimo 30 secondi): 503 se il database non è alla versione
+   delle migrazioni del codice o non risponde; dopo un minuto di errori il deploy si ferma. La risposta pubblica
+   dice solo `{"status": "ok"}` o `{"status": "errore"}`; le versioni trovate e attese, o l'errore, sono nei log del
+   servizio (`gcloud run services logs read cardbot --region europe-west1`). L'esito resta in memoria 5 minuti se
+   positivo e 5 secondi se negativo, così le chiamate ripetute non interrogano ogni volta il database;
 6. solo allora tutto il traffico va alla revisione nuova.
 
 Il primo deploy in assoluto (servizio ancora inesistente) crea il servizio direttamente, poi esegue le migrazioni.
@@ -636,7 +640,10 @@ gcloud scheduler jobs resume cardbot-poll-daily --location europe-west1
 
 In alternativa Neon ripristina il database a un istante qualsiasi delle ultime ore (console Neon, *Restore*).
 
-**Tornare indietro**, secondo il punto in cui il deploy si è fermato. Prima annota l'immagine precedente (il
+**Tornare indietro**, secondo il punto in cui il deploy si è fermato. Durante il ritorno indietro ferma il
+controllo notturno (`gcloud scheduler jobs pause cardbot-poll-daily --location europe-west1`, poi `resume`): il job
+notturno riapplica le migrazioni della sua immagine prima di partire e annullerebbe un downgrade fatto a metà.
+Prima annota l'immagine precedente (il
 registro tiene le ultime 2, `deploy/artifact-cleanup.json`) e la versione dello schema prima del deploy (nei log
 dell'esecuzione delle migrazioni: `Running upgrade 0007 -> 0008`):
 
@@ -661,9 +668,13 @@ gcloud run revisions describe NOME-REVISIONE-PRECEDENTE --region europe-west1 --
   3. job sull'immagine precedente:
      `gcloud run jobs update cardbot-poll --region europe-west1 --image IMMAGINE-PRECEDENTE`.
 
-  Se rimetti il job sull'immagine vecchia senza il passo 2, il controllo notturno si ferma («Can't locate
-  revision»): non conosce la versione dello schema. Il servizio vecchio invece continua a funzionare, ma il suo
-  `/health` risponde 503 (schema diverso dal suo). Per tornare all'ultima versione: `--to-latest`.
+  L'ordine conta: prima il traffico (il codice vecchio funziona con lo schema nuovo, quello nuovo non con lo
+  schema vecchio), poi lo schema, infine il job. Se rimetti il job sull'immagine vecchia senza il passo 2, il
+  controllo notturno si ferma («Can't locate revision»): non conosce la versione dello schema. Fra il passo 1 e il
+  passo 2 il servizio vecchio funziona, ma il suo `/health` risponde 503 se è già una versione con questo
+  controllo (schema diverso dal suo): è atteso, Cloud Run non usa `/health` per decidere il traffico. Anche il
+  downgrade prende il lock delle migrazioni, quindi non si sovrappone a un deploy partito nel frattempo. Per
+  tornare all'ultima versione: `--to-latest`.
 
 ### Deploy automatico da GitHub (senza chiavi)
 

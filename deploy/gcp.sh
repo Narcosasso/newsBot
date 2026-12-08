@@ -145,7 +145,7 @@ cmd_deploy() {
       | python3 -c 'import json,sys; print(next(t["url"] for t in json.load(sys.stdin)["status"]["traffic"] if t.get("tag") == "candidata"))')"
     local ok=0
     for _ in 1 2 3 4 5 6; do
-      if curl -fsS "$url/health"; then ok=1; break; fi
+      if curl -fsS --max-time 30 "$url/health"; then ok=1; break; fi
       sleep 10
     done
     echo

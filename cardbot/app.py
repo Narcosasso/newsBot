@@ -100,8 +100,8 @@ def create_app(container: Container | None = None) -> FastAPI:
         c = get()
         if "schema" not in state:
             state["schema"] = SchemaCheck(c.sessions.kw["bind"])
-        ok, detail = await run_in_threadpool(state["schema"].status)
-        return JSONResponse({"status": "ok" if ok else "unavailable", **detail}, status_code=200 if ok else 503)
+        ok, _ = await run_in_threadpool(state["schema"].status)   # dettagli solo nei log: l'endpoint è pubblico
+        return JSONResponse({"status": "ok" if ok else "errore"}, status_code=200 if ok else 503)
 
     @app.get("/webhook")
     async def verify(mode: str = Query("", alias="hub.mode"), token: str = Query("", alias="hub.verify_token"),
