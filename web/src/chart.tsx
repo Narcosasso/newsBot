@@ -34,13 +34,13 @@ export function PriceChart({ points, currency = "EUR", height = 120 }: {
       <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{ height: `${h}px` }} aria-hidden="true">
         <defs>
           <linearGradient id="pfill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0" stop-color={up ? "#3ddc84" : "#ff5f6d"} stop-opacity="0.28" />
-            <stop offset="1" stop-color={up ? "#3ddc84" : "#ff5f6d"} stop-opacity="0" />
+            <stop offset="0" style={{ stopColor: color, stopOpacity: 0.28 }} />
+            <stop offset="1" style={{ stopColor: color, stopOpacity: 0 }} />
           </linearGradient>
         </defs>
         <path d={`${line} L${w},${h} L0,${h} Z`} fill="url(#pfill)" />
         <path d={line} fill="none" stroke={color} stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
-        <line x1={x(sel)} x2={x(sel)} y1="0" y2={h} stroke="rgba(255,255,255,0.18)" vector-effect="non-scaling-stroke" />
+        <line x1={x(sel)} x2={x(sel)} y1="0" y2={h} style={{ stroke: "var(--chart-cursor)" }} vector-effect="non-scaling-stroke" />
       </svg>
       <div class="pchart-axis">
         <span>{date(points[0].day)}</span>

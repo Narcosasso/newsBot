@@ -5,11 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>PokeVault</title>
     <meta name="description" content="Le tue carte Pokémon: prezzi per lingua, gradate e avvisi." />
-    <meta name="theme-color" content="#0d0f14" />
+    <meta name="theme-color" content="#f4f1ea" />
+    <script>
+      // Tema prima del primo disegno (stessa logica di src/theme.ts).
+      (function () {
+        var p = null;
+        try { p = localStorage.getItem("pv-theme"); } catch (e) {}
+        var dark = p === "dark" || (p !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#14120f" : "#f4f1ea");
+      })();
+    </script>
     <!-- iPhone: schermo intero quando l'app è aggiunta alla Home -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="PokeVault" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />

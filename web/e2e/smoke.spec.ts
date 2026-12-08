@@ -53,10 +53,20 @@ test("login: PIN sbagliato poi giusto", async ({ page, expected }) => {
   await expect(page.locator("nav.tabbar")).toBeVisible();
 });
 
-test("collezione: valore, grafico, carte", async ({ page }) => {
+test("collezione: valore, grafico, carte", async ({ page, isMobile }) => {
   await signIn(page);
   await page.goto("/#/collection");
   await expect(page.locator(".value-main")).toContainText("325,34");
+  // Grafico: chiuso di default sul telefono, aperto su desktop.
+  const toggle = page.getByRole("button", { name: /il grafico$/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", isMobile ? "false" : "true");
+  if (isMobile) {
+    // Prime carte senza scorrere: almeno metà della foto sopra la barra delle schede.
+    const tile = await page.locator(".grid .tile .card-img").first().boundingBox();
+    const bar = await page.locator("nav.tabbar").boundingBox();
+    expect(tile!.y + tile!.height / 2, "metà della prima foto sopra la barra").toBeLessThan(bar!.y);
+    await toggle.click();
+  }
   await expect(page.locator(".pchart")).toBeVisible();
   // Palkia non ha storico: conta al primo prezzo noto e il grafico lo dice.
   await expect(page.locator(".value-note").first()).toContainText(/1 carta con prezzo stimato prima del \d\d\/\d\d/);
@@ -109,4 +119,35 @@ test("export CSV dalla collezione", async ({ page }) => {
   expect(header.startsWith("Nome;Espansione;")).toBeTruthy();
   expect(rows).toHaveLength(4);
   expect(text).toContain("Flabébé");
+});
+
+test("tema: chiaro, scuro, automatico dalle impostazioni", async ({ page }) => {
+  await signIn(page);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/#/collection");
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  expect(await theme()).toBe("light");
+  await page.getByRole("button", { name: "Impostazioni" }).click();
+  await page.getByRole("radio", { name: "Scuro" }).click();
+  expect(await theme()).toBe("dark");
+  await page.reload();                                   // la scelta resta
+  expect(await theme()).toBe("dark");
+  await page.getByRole("button", { name: "Impostazioni" }).click();
+  await page.getByRole("radio", { name: "Automatico" }).click();
+  expect(await theme()).toBe("light");
+  await page.emulateMedia({ colorScheme: "dark" });      // automatico segue il sistema
+  await expect.poll(theme).toBe("dark");
+});
+
+test("grafico del valore: la scelta di aprirlo o chiuderlo resta", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/#/collection");
+  const toggle = page.getByRole("button", { name: /il grafico$/ });
+  const before = await toggle.getAttribute("aria-expanded");
+  await toggle.click();
+  const after = before === "true" ? "false" : "true";
+  await expect(toggle).toHaveAttribute("aria-expanded", after);
+  await expect(page.locator(".value-card .pchart")).toHaveCount(after === "true" ? 1 : 0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: /il grafico$/ })).toHaveAttribute("aria-expanded", after);
 });

@@ -17,6 +17,20 @@ const SORTS: SortOption[] = [
   { id: "qty", label: "Quantità", desc: true },
   { id: "recent", label: "Data di aggiunta", desc: true },
 ];
+// Grafico del valore aperto o chiuso: la scelta resta sul dispositivo. Senza scelta: chiuso sul telefono (le prime
+// carte si vedono senza scorrere), aperto su schermi più larghi.
+const CHART_KEY = "pv-value-chart";
+function chartOpenDefault(): boolean {
+  try {
+    const v = localStorage.getItem(CHART_KEY);
+    if (v === "open" || v === "closed") return v === "open";
+  } catch { /* archiviazione non disponibile */ }
+  return window.matchMedia("(min-width: 600px)").matches;
+}
+function rememberChart(open: boolean): void {
+  try { localStorage.setItem(CHART_KEY, open ? "open" : "closed"); } catch { /* vale fino alla chiusura */ }
+}
+
 // Ordinamento e filtri restano uguali tornando da una carta.
 const view = { sort: "value", desc: true, lang: "all", dupes: false };
 const FOLLOWED = -1; // "collezione" speciale: le carte seguite
@@ -144,6 +158,8 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
   const [q, setQ] = useState("");
   const [onlyReview, setOnlyReview] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [chartOpen, setChartOpen] = useState(chartOpenDefault);
+  const toggleChart = () => { rememberChart(!chartOpen); setChartOpen(!chartOpen); };
   useEffect(() => { Object.assign(view, { sort, desc, lang, dupes }); }, [sort, desc, lang, dupes]);
 
   const load = () => api.collection(id).then(setData).catch((e) => setError((e as Error).message));
@@ -208,14 +224,26 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
       <section class="value-card">
         <div class="value-head">
           <div class="value-label">Valore della collezione</div>
-          <button class="round small" onClick={() => setMenu(true)} aria-label="Altre azioni"><Icon name="more" size={20} /></button>
+          <div class="head-actions">
+            {data.history.length > 1 && (
+              <button class={`round small ${chartOpen ? "on" : ""}`} onClick={toggleChart} aria-expanded={chartOpen}
+                aria-controls="value-chart" aria-label={chartOpen ? "Nascondi il grafico" : "Mostra il grafico"}>
+                <Icon name="chart" size={18} />
+              </button>
+            )}
+            <button class="round small" onClick={() => setMenu(true)} aria-label="Altre azioni"><Icon name="more" size={20} /></button>
+          </div>
         </div>
-        <div class="value-main">{price(data.value)}</div>
-        <div class="value-sub">
-          {plural(data.cards, "carta", "carte")} · {plural(data.unique, "diversa", "diverse")}
+        <div class="value-line">
+          <div class="value-main">{price(data.value)}</div>
           {change !== null && (
             <span class={`trend ${trendClass(change)}`}>{pct(change)} <small>dal {date(first.day)}</small></span>
           )}
+        </div>
+        <div class="value-sub">
+          {plural(data.cards, "carta", "carte")} · {plural(data.unique, "diversa", "diverse")}
+          {data.kind !== "wishlist" && <> · {data.visibility === "friends" ? "👥 vista dagli amici" : "🔒 privata"}</>}
+          {data.unpriced > 0 && !data.pending_prices && <> · {data.unpriced} senza prezzo</>}
         </div>
         {data.purchase && (() => {
           const p = data.purchase;
@@ -228,31 +256,19 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
             </p>
           );
         })()}
-        <PriceChart points={data.history} height={90} />
-        {data.history.length > 1 && (
-          <p class="value-note">Le carte che hai oggi, ai prezzi di ogni giorno.
-            {data.history_estimated > 0 && data.history_estimated_until && <> {plural(data.history_estimated, "carta", "carte")} con
-              prezzo stimato prima del {dayMonth(data.history_estimated_until)} (vale il primo prezzo noto).</>}
-          </p>
-        )}
-        {data.pending_prices > 0 && <p class="value-note"><span class="dot" /> Aggiorno i prezzi di {plural(data.pending_prices, "carta", "carte")}…</p>}
-        {data.unpriced > 0 && !data.pending_prices && (
-          <p class="value-note">{plural(data.unpriced, "carta", "carte")} senza prezzo su Cardmarket: non conteggiate.</p>
-        )}
-        {data.kind !== "wishlist" && (
-          <div class="privacy-row">
-            <button class={`mini ${data.visibility === "friends" ? "gold" : ""}`} onClick={async () => {
-              const r = await api.privacy(id, { visibility: data.visibility === "friends" ? "private" : "friends" });
-              setData({ ...data, ...r });
-            }}>{data.visibility === "friends" ? "👥 Visibile agli amici" : "🔒 Privata"}</button>
-            {data.visibility === "friends" && (
-              <button class="mini" onClick={async () => {
-                const r = await api.privacy(id, { show_values: !data.show_values });
-                setData({ ...data, ...r });
-              }}>{data.show_values ? "€ Valori visibili" : "€ Valori nascosti"}</button>
+        {chartOpen && data.history.length > 1 && (
+          <div id="value-chart" class="value-chart">
+            <PriceChart points={data.history} height={90} />
+            <p class="value-note">Le carte che hai oggi, ai prezzi di ogni giorno.
+              {data.history_estimated > 0 && data.history_estimated_until && <> {plural(data.history_estimated, "carta", "carte")} con
+                prezzo stimato prima del {dayMonth(data.history_estimated_until)} (vale il primo prezzo noto).</>}
+            </p>
+            {data.unpriced > 0 && !data.pending_prices && (
+              <p class="value-note">{plural(data.unpriced, "carta", "carte")} senza prezzo su Cardmarket: non conteggiate.</p>
             )}
           </div>
         )}
+        {data.pending_prices > 0 && <p class="value-note"><span class="dot" /> Aggiorno i prezzi di {plural(data.pending_prices, "carta", "carte")}…</p>}
       </section>
 
       {menu && (
@@ -262,6 +278,18 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
             <div class="action-list">
               <button onClick={() => { setMenu(false); refresh(); }}><Icon name="refresh" size={20} /> Aggiorna prezzi e foto</button>
               <a href={api.exportUrl(id)} download onClick={() => setMenu(false)}><Icon name="download" size={20} /> Esporta in CSV (Excel)</a>
+              {data.kind !== "wishlist" && (
+                <button onClick={async () => {
+                  const r = await api.privacy(id, { visibility: data.visibility === "friends" ? "private" : "friends" });
+                  setData({ ...data, ...r });
+                }}>{data.visibility === "friends" ? "👥 Visibile agli amici · rendi privata" : "🔒 Privata · mostra agli amici"}</button>
+              )}
+              {data.kind !== "wishlist" && data.visibility === "friends" && (
+                <button onClick={async () => {
+                  const r = await api.privacy(id, { show_values: !data.show_values });
+                  setData({ ...data, ...r });
+                }}>{data.show_values ? "€ Gli amici vedono i valori · nascondi" : "€ Valori nascosti agli amici · mostra"}</button>
+              )}
               <button onClick={() => { setMenu(false); rename(); }}><Icon name="edit" size={20} /> Rinomina</button>
               <button class="danger" onClick={() => { setMenu(false); remove(); }}><Icon name="trash" size={20} /> Elimina collezione</button>
             </div>
@@ -282,8 +310,8 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
         <input type="search" placeholder="Cerca nella collezione" value={q}
           onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
       </div>
-      <SortBar options={SORTS} value={sort} desc={desc} onChange={(s, d) => { setSort(s); setDesc(d); }} />
-      <div class="chips">
+      <div class="filter-row">
+        <SortBar compact options={SORTS} value={sort} desc={desc} onChange={(s, d) => { setSort(s); setDesc(d); }} />
         <button class={`chip ${dupes ? "on" : ""}`} onClick={() => setDupes(!dupes)}>Doppioni</button>
         {langs.length > 1 && <span class="chip-sep" />}
         {langs.length > 1 && ["all", ...langs].map((l) => (

@@ -206,7 +206,9 @@ Cosa fa oggi (fase 1):
   primo uso e restano nel database; non serve configurare nulla. Con le notifiche dell'app gli avvisi arrivano
   anche fuori dalla finestra di 24 ore di WhatsApp, senza il template `price_alert`;
 - **Storico prezzi**: nella scheda carta, sotto ogni prezzo, il grafico dei prezzi salvati ogni notte (carte in
-  collezione e seguite; compare dal secondo giorno); in Collezione il grafico del valore totale;
+  collezione e seguite; compare dal secondo giorno); in Collezione il grafico del valore totale, che si apre e si
+  chiude dal pulsante accanto a «⋯» (chiuso di default sul telefono, così le prime carte si vedono subito; la
+  scelta resta sul dispositivo);
 - **Ordina e filtra** ovunque: *Ordina per* (menu) con verso crescente / decrescente. In Collezione: valore totale,
   prezzo per carta, nome, set e numero, rarità, quantità, data di aggiunta; filtri *Doppioni* e lingua, con il
   valore delle carte filtrate. In Espansioni: uscita, nome, completamento, carte che hai; nel set ricerca per nome o
@@ -345,7 +347,7 @@ sul codice di prima e passano con la correzione. I bug solo di interfaccia (pagi
 desktop, menu del valore, carta non trovata) sono coperti dai test smoke qui sotto.
 
 **Test smoke dell'interfaccia** (Playwright, solo dipendenza di sviluppo: non entra nell'immagine di produzione).
-Login, collezione, pagina carta, ricerca ed export, ognuno su viewport iPhone 13 e desktop 1366×860. Girano
+Login, collezione, pagina carta, ricerca, export e scelta del tema, ognuno su viewport iPhone 13 e desktop 1366×860. Girano
 contro l'app vera (`tests/e2e_server.py`: catalogo finto dalle fixture, database in memoria, nessuna richiesta
 esterna) e falliscono anche se la pagina ha errori JS, errori in console, risposte HTTP inattese o scroll
 orizzontale.
@@ -354,6 +356,26 @@ orizzontale.
 cd web && npm ci && npx playwright install chromium   # la prima volta
 npm run build && npm run test:e2e
 ```
+
+`web/e2e/contrast.spec.ts` misura sui colori veri della pagina, in tema chiaro e scuro, il contrasto del testo che
+conta (prezzi, variazioni verdi e rosse, etichette sulle foto, testo secondario) e fallisce sotto 4,5:1 (WCAG AA).
+
+**Schermate** delle pagine principali (login, collezione, pagina carta, ricerca, espansioni, Pokédex, amici,
+scambio, impostazioni, menu) in tema chiaro e scuro, telefono e desktop. Si generano in `docs/screenshots/`, che è
+in `.gitignore` (le immagini non vanno nel repository); in CI il job `smoke` le carica come artifact «schermate»,
+scaricabile per 14 giorni dalla pagina della run. In locale, dopo una modifica all'aspetto:
+
+```bash
+cd web && npm run build && npm run screenshots
+```
+
+### Aspetto: tema «Vetrina»
+
+Chiaro color carta oppure scuro caldo; in *Impostazioni > Aspetto* si sceglie Automatico (segue il telefono),
+Chiaro o Scuro, e la scelta resta sul dispositivo. Colori come variabili CSS in cima a `web/src/styles.css`
+(`:root` chiaro, `:root[data-theme="dark"]` scuro); `web/src/theme.ts` e uno script in `index.html` applicano il
+tema prima del primo disegno. Caratteri di sistema (titoli e prezzi con grazie: New York su iPhone, Georgia
+altrove), nessuna dipendenza in più. Carte in 2 colonne sul telefono, 4 su tablet, griglia larga su desktop.
 
 ### Server webhook
 

@@ -9,3 +9,6 @@ web/node_modules/
 web/dist/
 web/test-results/
 web/playwright-report/
+
+# Schermate generate da "npm run screenshots" (web/e2e/screens.spec.ts): non vanno nel repository
+docs/screenshots/

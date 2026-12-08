@@ -119,11 +119,12 @@ export function Header({ title, right }: { title: string; right?: ComponentChild
 export type SortOption = { id: string; label: string; desc?: boolean };
 
 /** "Ordina per" con verso crescente / decrescente: il menu nativo dell'iPhone, compatto. */
-export function SortBar({ options, value, desc, onChange }: {
+export function SortBar({ options, value, desc, onChange, compact = false }: {
   options: SortOption[]; value: string; desc: boolean; onChange: (value: string, desc: boolean) => void;
+  compact?: boolean;  // solo la freccia del verso: lascia spazio ai filtri sulla stessa riga
 }) {
   return (
-    <div class="sortbar">
+    <div class={`sortbar ${compact ? "compact" : ""}`}>
       <label class="sort-select">
         <Icon name="sort" size={16} />
         <span>Ordina per</span>
@@ -136,7 +137,7 @@ export function SortBar({ options, value, desc, onChange }: {
         <b>{options.find((o) => o.id === value)?.label}</b>
       </label>
       <button class="sort-dir" onClick={() => onChange(value, !desc)} aria-label={desc ? "Decrescente" : "Crescente"}>
-        {desc ? "↓ decrescente" : "↑ crescente"}
+        {compact ? (desc ? "↓" : "↑") : desc ? "↓ decrescente" : "↑ crescente"}
       </button>
     </div>
   );

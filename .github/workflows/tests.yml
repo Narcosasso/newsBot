@@ -85,3 +85,14 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build
           E2E_PYTHON=python npm run test:e2e
+      # Schermate delle pagine principali (chiaro/scuro, telefono/desktop) da scaricare dalla pagina della run:
+      # non stanno nel repository (docs/screenshots/ è in .gitignore).
+      - name: Schermate
+        working-directory: web
+        run: E2E_PYTHON=python npm run screenshots -- --trace off
+      - uses: actions/upload-artifact@v4
+        with:
+          name: schermate
+          path: docs/screenshots/
+          retention-days: 14
+          if-no-files-found: error
