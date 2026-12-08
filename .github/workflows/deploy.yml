@@ -48,10 +48,15 @@ jobs:
           IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${SERVICE}:${GITHUB_SHA}"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-          # Niente attestazioni (provenance, SBOM): ogni deploy crea una sola versione nel registro, non un indice
-          # OCI con tre versioni (immagine, attestazione, indice) che la pulizia conterebbe separatamente.
-          docker build --provenance=false --sbom=false -t "$IMAGE" .
-          docker push "$IMAGE"
+          if gcloud artifacts docker images describe "$IMAGE" >/dev/null 2>&1; then
+            # Rerun dello stesso commit: l'immagine c'è già, ricostruirla creerebbe solo un'altra versione.
+            echo "Immagine per ${GITHUB_SHA} già nel registro: la riuso."
+          else
+            # Niente attestazioni (provenance, SBOM): ogni deploy crea una sola versione nel registro, non un
+            # indice OCI con tre versioni (immagine, attestazione, indice) che la pulizia conterebbe separatamente.
+            docker build --provenance=false --sbom=false -t "$IMAGE" .
+            docker push "$IMAGE"
+          fi
           docker buildx imagetools inspect --raw "$IMAGE" \
             | python3 -c 'import json, sys; sys.exit("Immagine pubblicata come indice: controlla il build" if "manifests" in json.load(sys.stdin) else 0)'
 
