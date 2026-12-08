@@ -1,52 +1,743 @@
-# NewsBot
+# Pokémon Card Price Bot (WhatsApp)
 
-Bot Telegram che invia le notizie del giorno ogni mattina alle **08:00**, **10:30** e **20:30** (ora italiana) con:
+Bot WhatsApp personale: invii la foto di una carta Pokémon, il bot la riconosce (nome, set, numero, variante)
+e risponde con i prezzi per le lingue che scegli (es. *ita, eng, jap*).
+In alternativa scrivi codice set e numero (es. *MEW 006*): gratis, senza foto.
 
-1. Notizie dal Mondo
-2. AI & Tecnologia
-3. Serie A
+**Stato:** completo: riconoscimento, prezzi per lingua, tracking, notifiche, comandi e deploy su Google Cloud.
 
-Fonte: [The Guardian API](https://open-platform.theguardian.com/)
+## Cosa dicono davvero i prezzi
 
----
+Il bot usa solo **fonti gratuite**: i prezzi Cardmarket e TCGplayer inclusi nel catalogo
+[TCGdex](https://tcgdex.dev). Sono aggiornati una volta al giorno.
 
-## Setup
+| Lingua | Cosa mostra | Specifico della lingua? |
+|---|---|---|
+| ITA, ENG, DEU, FRA, SPA, POR | Cardmarket: low, trend, media vendite, medie 7 e 30 giorni | **No**: Cardmarket vende queste lingue come un unico prodotto, quindi il prezzo è aggregato |
+| ENG (in più) | TCGplayer: market e low in USD (mercato USA, quasi solo carte inglesi) | Sì, indicativamente |
+| JAP | Cardmarket del prodotto giapponese | **Sì**: le carte giapponesi sono prodotti separati |
+| KOR, CIN | Nessun prezzo: non esistono fonti gratuite | — |
+| **PSA 10** (facoltativo) | [PokemonPriceTracker](https://www.pokemonpricetracker.com): prezzo di mercato, mediana e numero di vendite eBay e Fanatics Collect negli USA, in dollari | Della stampa inglese (o giapponese per le carte giapponesi) |
 
-### 1. Fork / push su GitHub
+Se fotografi una carta inglese e chiedi *jap* (o viceversa), il bot cerca la carta equivalente nell'altro
+catalogo (stesso Pokémon, illustratore e PS) e la segnala come **equivalente stimato**.
 
-Carica questa cartella su un repository GitHub pubblico o privato.
+L'API ufficiale di Cardmarket non accetta nuove registrazioni e le pagine del sito bloccano le richieste
+automatiche: per questo il bot non legge le inserzioni per lingua.
 
-### 2. Aggiungi i GitHub Secrets
+## Come funziona
 
-Vai su **Settings → Secrets and variables → Actions → New repository secret** e crea:
+1. **Foto** → **Google Cloud Vision** (gratis fino a 1.000 foto al mese) legge il testo stampato sulla carta; il bot
+   ne ricava nome, codice set, numero e lingua (dalla sigla `EN`/`IT`… accanto al numero o dalla scrittura). La
+   variante (normale/reverse) da una foto non si vede: se la carta ne ha più d'una, il bot la chiede. In
+   alternativa `PHOTO_READER=claude` usa Claude vision (più preciso, a pagamento).
+   **Oppure testo** → scrivi quello che è stampato in basso sulla carta, gratis:
 
-| Nome | Valore |
-|------|--------|
-| `TELEGRAM_TOKEN` | Il token del tuo bot Telegram |
-| `TELEGRAM_CHAT_ID` | Il tuo chat ID Telegram |
-| `GUARDIAN_API_KEY` | La tua API key di The Guardian |
+   | Scrivi | Trova |
+   |---|---|
+   | `MEW 006` o `mew 6` | Charizard ex, 151 (inglese/internazionale) |
+   | `SV2a 006/165` | リザードンex, ポケモンカード151 (giapponese) |
+   | `Charizard ex 006/165` | per nome e numero, senza codice set |
+   | `MEW 001 reverse ita jap` | con variante e lingue già indicate |
 
-### 3. Abilita GitHub Actions
+   Solo il nome (`Charizard ex`) propone fino a 3 candidati.
+2. **Match** sul catalogo TCGdex nella lingua della carta: prima set + numero, poi il nome come verifica.
+   Le carte coreane si cercano nel catalogo giapponese (stessi set e numeri). Se il bot non è sicuro propone
+   2-3 candidati con i bottoni; se la variante (normale / holo / reverse) non si capisce dalla foto, la chiede.
+3. **Lingue**: le chiede (o le leggi dalla didascalia della foto) e ricorda le ultime usate.
+4. **Prezzi** per lingua, con andamento (trend rispetto alle medie a 7 e 30 giorni), fonte e data di aggiornamento.
+5. **Notifiche**: il bot chiede "Vuoi una notifica quando il prezzo cambia?". Se rispondi sì salva la carta,
+   la variante e le lingue, con il prezzo appena mostrato come valore di riferimento.
 
-Vai su **Actions** nel repository e abilita i workflow se richiesto.
+## Comandi in chat
 
-### 4. Test manuale
+| Comando | Cosa fa |
+|---|---|
+| `lista` | carte seguite, numerate, con prezzo di riferimento e soglia |
+| `novità` | come si sono mossi i prezzi delle carte seguite: dal giorno prima, in 7 giorni e dal tuo riferimento |
+| `stop 2` · `stop tutte` | smetti di seguire la carta 2, oppure tutte |
+| `lingue 2 ita, jap` | cambia le lingue della carta 2; con una sola carta il numero si può omettere |
+| `soglia` | mostra la soglia generale |
+| `soglia 15%` · `soglia 2€` · `soglia 15% 2€` | cambia la soglia generale; `0%` o `0€` disattiva quella condizione |
+| `soglia 2 20%` · `soglia 2 predefinita` | soglia solo per la carta 2, oppure ritorno a quella generale |
+| `psa 2` · `psa 2 stop` | segui (o smetti di seguire) anche il prezzo PSA 10 della carta 2; dopo una ricerca c'è anche il pulsante *Sì + PSA 10* |
+| `comandi` (o `/comandi`, `aiuto`, `menu`) · `lingue` · `annulla` | guida · lingue supportate · ricomincia |
 
-Dalla tab **Actions → News Bot → Run workflow**, spunta "Skip time check" per inviare subito un messaggio di prova.
+Al primo messaggio il bot si presenta e manda la lista dei comandi. Lo `/` iniziale è facoltativo per tutti i comandi. I comandi funzionano anche a metà di una ricerca. I numeri sono quelli di `lista`: dopo uno `stop` il bot
+rimanda la lista aggiornata. Cambiare lingue mantiene il riferimento delle lingue già seguite; le nuove partono
+dal prezzo attuale.
 
----
+## Notifiche
+
+- **Cosa si sorveglia:** il *trend* Cardmarket di ogni gruppo di lingue (ITA/ENG/… insieme, JAP a parte).
+  KOR e CIN non hanno prezzi, quindi non sono tracciabili.
+- **Quando scatta:** se il trend cambia di almeno **10% e almeno 1 €** rispetto all'**ultimo valore notificato**.
+  Vanno superate entrambe le soglie, così una carta da 0,50 € non avvisa per +0,10 €. Il confronto è con
+  l'ultimo valore notificato e non con il giorno prima, così una salita lenta ma continua prima o poi avvisa.
+- **Mai doppioni:** uno snapshot per versione del price guide, una notifica per (prezzo, snapshot) con vincolo
+  UNIQUE, il riferimento si aggiorna nella stessa transazione. L'invio è "al massimo una volta": un invio
+  interrotto a metà non viene ripetuto, mentre un errore esplicito di WhatsApp viene ritentato al giro dopo.
+- **Un messaggio per giro:** tutte le variazioni di un utente arrivano insieme.
+- **Oltre le 24 ore:** se non scrivi al bot da più di 24 ore, WhatsApp accetta solo un template approvato
+  (vedi sotto). Entro le 24 ore il bot manda un messaggio normale e gratuito.
+
+### Job giornaliero
+
+```bash
+python -m cardbot.jobs.poll --dry-run
+```
+
+```bash
+python -m cardbot.jobs.poll
+```
+
+- Scarica il [price guide Cardmarket](https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json)
+  (circa 15 MB, rigenerato verso le 02:50 ora italiana) **con richiesta condizionale**: se il file non è cambiato
+  il server risponde 304 e non si scarica nulla. È una sola richiesta al giorno, qualunque sia il numero di carte
+  tracciate.
+- Se il file non è raggiungibile ripiega su TCGdex (una richiesta per carta, con limite al secondo).
+- È schedulato **due volte al giorno, alle 04:00 e alle 14:00 ora italiana**. Lanciarlo più spesso non crea doppioni.
+  Cardmarket rigenera i suoi prezzi una sola volta al giorno (verso le 03:00): il controllo delle 04:00 li legge;
+  quello delle 14:00 aggiorna i PSA 10 (2 crediti PokemonPriceTracker per carta seguita), ritenta gli avvisi non
+  partiti e fa da riserva se il primo non è andato a buon fine. Orari diversi: `SCHEDULE="0 4,14 * * *"`.
+- `--dry-run` mostra cosa notificherebbe senza salvare né inviare; `--force` rielabora anche un file già visto.
+- Alla fine controlla le foto: toglie quelle di riserva che sono in realtà il retro di una carta e cerca di nuovo
+  quelle mancanti (fino a 300 carte per giro). Una foto che non si riesce a verificare non viene mai tolta.
+- Infine salva l'elenco delle espansioni (serie e set, per le tre lingue di catalogo) nel database: la scheda
+  *Espansioni* si apre subito anche dopo una pausa, senza aspettare TCGdex. Se la copia ha più di 26 ore, l'app la
+  mostra comunque e la aggiorna in background.
+
+Elenco delle carte senza foto e recupero immediato, senza aspettare il job:
+
+```bash
+python -m cardbot.jobs.images            # solo elenco: carte senza foto, divise per set
+python -m cardbot.jobs.images --repair   # cerca di nuovo le foto e dice quante ne ha trovate
+```
+
+In produzione (stessa immagine del job; lo schema lo aggiorna il deploy):
+
+```bash
+gcloud run jobs execute cardbot-poll --region europe-west1 --wait --args=python,-m,cardbot.jobs.images,--repair
+```
+
+### Template WhatsApp per le notifiche
+
+In [WhatsApp Manager](https://business.facebook.com/wa/manage/message-templates/) → *Message templates* →
+*Create template*:
+
+- **Categoria:** Utility · **Nome:** `price_alert` · **Lingua:** Italiano (`it`)
+- **Corpo:**
+  `Ciao! {{1}} variazioni di prezzo sulle carte Pokémon che segui: {{2}}. Scrivi al bot per vedere i prezzi aggiornati.`
+- **Esempi:** `{{1}}` = `1`, `{{2}}` = `Charizard ex · 151 006/165 (Holo) — ITA: 8,13 € → 9,50 € +16,9%`
+
+L'approvazione di solito arriva in pochi minuti. Nome e lingua si configurano con `WHATSAPP_ALERT_TEMPLATE` e
+`WHATSAPP_TEMPLATE_LANG`. Per inviare template serve un metodo di pagamento in WhatsApp Manager.
+
+## App PokeVault (iPhone, senza store)
+
+Oltre al bot c'è **PokeVault**, un'app web installabile (PWA) servita dallo stesso servizio Cloud Run: niente
+App Store, si aggiunge alla schermata Home da Safari e si apre a tutto schermo come un'app normale.
+Usa lo stesso database del bot: **le carte seguite sono le stesse** su WhatsApp e nell'app.
+
+Cosa fa oggi (fase 1):
+
+- **Cerca**: per nome ("Gengar ex", o in cinese "耿鬼"), codice ("SV2a 201", "30C 154"), numero e totale stampati ("154/128"), numero Pokédex ("#94"),
+  illustratore, set ("set:sv2a"); filtro carte internazionali / giapponesi / cinesi; ultime carte viste.
+  Le carte di Pokémon TCG Pocket (solo digitali) non compaiono;
+- **Carte cinesi** (cinese tradizionale, catalogo TCGdex): Cardmarket non le vende e nessuna fonte gratuita ne
+  pubblica i prezzi, quindi la scheda mostra come riferimento la stessa carta giapponese (stesso codice e numero) e
+  l'equivalente internazionale. Se manca la foto cinese si usa quella giapponese. Le carte cinesi semplificate
+  (Cina continentale) non sono ancora nel catalogo;
+- **Scheda carta**: immagine, prezzi Cardmarket per lingua (prezzo di mercato, minimo, media vendite,
+  andamento 7 e 30 giorni), **carte gradate** per società e voto (PSA, CGC, BGS, TAG, ACE…) convertite in euro
+  col cambio BCE del giorno, statistiche, set, link a Cardmarket / TCGplayer / eBay;
+- **Segui questa carta**: scegli le lingue e se seguire anche il PSA 10; gli avvisi arrivano su WhatsApp
+  (le notifiche push dell'app arriveranno in una fase successiva);
+- **Scansiona**: scanner dal vivo con la fotocamera. Inquadri la carta nel riquadro e, quando resta ferma, la
+  riconosce da sola (modalità *Automatico*; in *Manuale* scatti tu); poi passi alla carta successiva. Le carte lette
+  restano in elenco con *+ Collezione* per aggiungerle al volo. In alternativa: foto dalla galleria o codice
+  scritto a mano. Ogni lettura usa Google Cloud Vision (gratis fino a 1.000 al mese): un contatore condiviso con il
+  bot si ferma a 950 letture al mese (`VISION_MONTHLY_LIMIT`), così non ci sono costi a sorpresa;
+- **Collezione**: le carte che possiedi, con quantità, variante e lingua di stampa; valore totale (prezzo di mercato
+  Cardmarket di ogni carta) e andamento giorno per giorno; ordinamento per valore, nome, set o data, filtro per
+  lingua e ricerca. Più collezioni: dal menu *⋯* del valore aggiorni prezzi e foto, esporti, rinomini o elimini.
+  Accanto, le carte che segui per gli avvisi. Ogni carta porta le sue etichette: bandiera della lingua, condizione
+  (o casa e voto se è gradata, in oro), quantità, simbolo dell'espansione e rarità (● comune, ◆ non comune, ★ rara;
+  in oro le illustrazioni e le iper rare);
+- **Condizione, gradazione e acquisto**: nella scheda carta, *Nella tua collezione* → *Condizione e acquisto*.
+  Condizione come su Cardmarket (MT, NM, EX, GD, LP, PL, PO; NM se non indicata), casa di gradazione (PSA, BGS,
+  CGC, SGC, ACE, TAG, PCA) e voto da 1 a 10 con il mezzo punto, prezzo pagato per copia e data. Il prezzo di
+  mercato resta quello della carta non gradata, e la scheda lo dice. Gli amici non vedono mai quanto hai pagato.
+  Ogni copia diversa è una riga a parte: la stessa carta raw NM, EX e PSA 10 sono tre righe, ognuna con la sua
+  quantità e il suo prezzo pagato. Aggiungendo una carta scegli anche condizione e gradazione; nei dettagli di una
+  riga con più copie puoi cambiare *solo alcune copie* (es. ne hai 3 e ne fai gradare 1), che passano in una riga
+  nuova. Negli scambi passa proprio la copia scelta (una PSA 10 arriva come PSA 10, senza il prezzo pagato);
+- **Guadagno sulla spesa**: sotto il valore della collezione, «Spesa X € per N carte» e il guadagno o la perdita;
+  il confronto usa solo le carte che hanno sia il prezzo pagato sia un prezzo di mercato oggi;
+- **Grafico del valore**: mostra le carte che hai **oggi** ai prezzi di ogni giorno dello storico, così una carta
+  appena aggiunta non sembra un guadagno. Nei giorni in cui una carta non ha ancora un prezzo conta al suo primo
+  prezzo noto (se manca un giorno in mezzo, all'ultimo prezzo noto): sotto il grafico è scritto «N carte con
+  prezzo stimato prima del GG/MM» e il tooltip di quei giorni dice *in parte stimato*. L'ultimo punto è sempre
+  uguale al totale mostrato in alto; le carte senza alcun prezzo Cardmarket non contano, come nel totale;
+- **Esporta in CSV**: menu *⋯* → *Esporta in CSV (Excel)*. Separatore `;`, decimali con la virgola, UTF-8: si apre
+  direttamente in Excel italiano. Numero e totale del set stanno in due colonne (Excel trasformerebbe «5/15» in una
+  data); le carte senza prezzo hanno la cella vuota, non 0; la rarità è in italiano, come nell'app; ci sono anche
+  condizione, gradazione, prezzo e data d'acquisto;
+- **Import da MyDex**: in Collezione tocca l'icona con la freccia in su e scegli il file JSON esportato da MyDex.
+  Set e numeri vengono abbinati al catalogo TCGdex; le carte abbinate solo per nome (es. ristampe con un'altra
+  numerazione) sono segnate «da verificare» e le confermi dalla scheda; quelle non trovate vengono elencate, mai
+  inventate. Reimportare lo stesso file aggiorna le quantità senza creare doppioni. Le varianti con timbro (es.
+  «Anniversary Stamp») non hanno un prezzo separato nelle fonti gratuite: vale quello della versione normale;
+- **Lista incollata (Pullaxy)**: stessa icona → *Incolla una lista di carte*. Accetta «Carte che mi mancano · Set»
+  o «Carte che ho · Set», una carta per riga (`#001 Exeggcute`, `#BS 4 Charizard`). Le ristampe con la sigla del set
+  originale si cercano per nome nel set collegato (es. 30th Classic Collection). Prima di salvare mostra l'anteprima;
+  poi le carte che mancano vanno nella lista desideri e le altre del set in collezione (1 copia, lingua a scelta).
+  Le carte che hai già non vengono toccate, e ripetere l'import non crea doppioni;
+- ogni notte il job salva il prezzo di tutte le carte in collezione e di quelle seguite (storico per i grafici e
+  per l'analisi). Espansioni, Pokédex e scanner dal vivo arrivano nelle prossime fasi;
+- **Espansioni**: tutti i set divisi per serie (internazionali, giapponesi, cinesi), dalla più recente; per ogni set
+  le carte che possiedi e la percentuale di completamento; nel set, filtro tutte / le mie / mancanti (in grigio);
+- **Pokédex**: i 1025 Pokémon (nomi e numeri da PokéAPI) con quante carte hai di ciascuno, filtri per generazione e
+  per posseduti / mancanti; toccando un Pokémon si vedono tutte le sue carte. Nei risultati di ricerca un segno ✓
+  indica le carte che hai già;
+- **Notifiche dell'app**: in Collezione tocca l'ingranaggio → *Attiva notifiche*. Gli avvisi di prezzo delle carte
+  seguite arrivano come notifica di PokeVault (oltre che su WhatsApp), anche ad app chiusa. Su iPhone servono
+  iOS 16.4+ e l'app aperta dall'icona sulla Home. Le chiavi che firmano le notifiche (VAPID) si creano da sole al
+  primo uso e restano nel database; non serve configurare nulla. Con le notifiche dell'app gli avvisi arrivano
+  anche fuori dalla finestra di 24 ore di WhatsApp, senza il template `price_alert`;
+- **Storico prezzi**: nella scheda carta, sotto ogni prezzo, il grafico dei prezzi salvati ogni notte (carte in
+  collezione e seguite; compare dal secondo giorno); in Collezione il grafico del valore totale;
+- **Ordina e filtra** ovunque: *Ordina per* (menu) con verso crescente / decrescente. In Collezione: valore totale,
+  prezzo per carta, nome, set e numero, rarità, quantità, data di aggiunta; filtri *Doppioni* e lingua, con il
+  valore delle carte filtrate. In Espansioni: uscita, nome, completamento, carte che hai; nel set ricerca per nome o
+  numero e ordine per numero, nome o prima quelle che hai. In Cerca il filtro *✓ Che ho*; nel Pokédex per numero,
+  nome o carte possedute;
+- **La tua foto**: nella scheda carta, *Usa una tua foto* → carica una foto dal telefono (ridotta a 900 px prima
+  dell'invio) o incolla un indirizzo https. Vale per quella carta ovunque nell'app (collezione, ricerca,
+  espansioni, recenti; gli amici la vedono nella tua collezione) e ha la precedenza su tutte le altre fonti.
+  Le foto caricate stanno nel database (Cloud Run non ha un disco permanente), massimo 1,5 MB, solo JPEG, PNG o
+  WebP veri; si servono solo a chi ha fatto l'accesso. *Togli la tua foto* riporta quella del catalogo;
+- **Foto e loghi mancanti**: TCGdex non ha le foto di alcune carte (promo, set nuovissimi, molte giapponesi e
+  cinesi) né i loghi di 60 set internazionali e di tutti i giapponesi. Catena delle foto, nell'ordine: la tua
+  foto, TCGdex nella lingua della carta, TCGdex nella lingua "sorella" (inglese/italiano per le internazionali,
+  giapponese per le cinesi), le immagini pubbliche di Scrydex (le stesse di MyDex, verificando che esistano
+  davvero: per le mancanti Scrydex mostra il retro di una carta, che viene scartato), poi per le sole carte
+  internazionali l'API pubblica di pokemontcg.io (nome e numero, tenendo solo la carta del set con lo stesso
+  totale stampato; senza chiave). Se non c'è nulla compare un riquadro con nome, numero e set. Se Scrydex o
+  pokemontcg.io non rispondono la foto già salvata resta, e il job cerca di nuovo la foto delle carte che non ce
+  l'hanno;
+- **Amici e scambi** (scheda *Amici*):
+  - *Invita un amico* (➕ in Amici o in Impostazioni) crea un link valido 7 giorni per una persona: chi lo apre
+    sceglie nome e PIN (6-12 cifre, diverso da quello degli altri) e ha subito il suo account, già vostro amico.
+    Poi aggiunge l'app alla Home e importa la sua collezione (MyDex) o scansiona le carte;
+  - ognuno vede le collezioni visibili degli amici; per ogni tua collezione scegli *Visibile agli amici* o
+    *Privata* e se mostrare i valori in euro (all'inizio nascosti);
+  - *Lista desideri* (❤ nella scheda carta), con avviso push quando il prezzo scende sotto la tua cifra;
+  - *Scambi possibili*: le carte dell'amico che cerchi e le tue (prima i doppioni) che cerca lui;
+  - *Proponi uno scambio*: scegli le carte, l'app mostra il valore Cardmarket dei due lati; l'amico accetta,
+    rifiuta o fa una controproposta; quando entrambi confermate di aver ricevuto le carte, passano da sole nelle
+    vostre collezioni (e spariscono dalla lista desideri). *Annulla* entro 14 giorni riporta tutto com'era.
+    Ogni passaggio arriva come notifica push. L'app non gestisce soldi né spedizioni;
+  - gli amici non usano il bot WhatsApp (solo notifiche dell'app), hanno 150 letture di foto al mese a testa
+    (`VISION_FRIEND_LIMIT`) e niente avvisi PSA 10 (i crediti gratuiti sono condivisi);
+- **Tengo o vendo?** (nella scheda carta, tasto *Analizza questa carta*): verdetto (Tieni / Neutrale / Valuta di
+  vendere / Vendi / Valore basso), probabilità stimata che fra 30 giorni la carta valga meno di oggi, intervallo
+  di prezzo probabile, e i motivi uno per uno.
+
+### Come funziona l'analisi «Tengo o vendo?»
+
+Fonti, tutte gratuite: le medie Cardmarket della carta (oggi, ieri, 7 e 30 giorni, prezzo minimo), lo storico
+giornaliero salvato da PokeVault, e due file pubblici di Cardmarket scaricati dal job notturno: l'elenco prodotti
+(espansione, data di uscita, ristampe della stessa carta) e il listino prezzi, da cui si calcola ogni giorno
+l'andamento di tutte le espansioni (variazione mediana delle carte da almeno 0,50 €).
+
+Segnali, ognuno con un punteggio da −1 a +1 e un peso: andamento rispetto alla media dei 30 e dei 7 giorni, picchi
+improvvisi, tendenza dello storico PokeVault, offerta (prezzo minimo rispetto a quello di mercato), andamento del
+set e confronto con la carta, età del set (nei primi mesi di solito i prezzi scendono, i set vecchi tendono a
+salire), ristampe recenti. La media pesata dà la variazione attesa a 30 giorni; con la volatilità stimata diventa
+una probabilità, avvicinata al 50% quando i dati sono pochi (l'affidabilità è indicata: bassa / media / alta).
+È una stima statistica trasparente, non una previsione né un consiglio finanziario. Il codice è in
+`cardbot/analysis/engine.py`.
+
+Dopo il primo deploy con l'analisi, per avere subito i dati dei set senza aspettare la notte:
+
+```bash
+PROJECT_ID=cardbot-123456   # il tuo progetto
+gcloud --project "$PROJECT_ID" run jobs execute cardbot-poll --region europe-west1 --args="job,--force" --wait
+```
+
+### Attivarla
+
+1. Nel `.env` scegli un PIN: `APP_PIN=` seguito da almeno 6 cifre (non usare quello del telefono).
+   `APP_WA_ID` puoi lasciarlo vuoto: l'app usa il primo numero di `ALLOWED_WA_IDS`.
+2. Ripubblica: `PROJECT_ID=cardbot-123456 ./deploy/gcp.sh all` (copia il PIN in Secret Manager e ricostruisce
+   l'immagine con l'app dentro).
+3. Sull'iPhone apri in **Safari** l'indirizzo del servizio (quello stampato alla fine, senza `/webhook`,
+   es. `https://cardbot-xxxx.europe-west1.run.app`), inserisci il PIN.
+4. Tocca **Condividi** (il quadrato con la freccia) → **Aggiungi alla schermata Home** → **Aggiungi**.
+   Da quel momento PokeVault si apre dall'icona, senza barra di Safari.
+
+Sicurezza: il PIN si verifica sul server; dopo 5 tentativi sbagliati l'accesso si blocca per 15 minuti.
+L'accesso resta valido sul telefono (cookie `HttpOnly`, solo HTTPS); il tasto in alto a destra in *Collezione* esce.
+
+### Sviluppo in locale
+
+```bash
+APP_PIN=135790 uvicorn cardbot.app:app --port 8000
+```
+
+```bash
+cd web && npm install && npm run dev
+```
+
+Vite apre l'app su `http://localhost:5173` e inoltra le chiamate `/api` al server sulla porta 8000.
+`npm run build` produce `web/dist`, che il server pubblica da solo se la cartella esiste.
+
+## Avvio in locale
+
+Requisiti: Python 3.12+.
+
+```bash
+python -m venv .venv
+```
+
+```bash
+source .venv/bin/activate
+```
+
+```bash
+pip install -e ".[dev]"
+```
+
+```bash
+cp .env.example .env
+```
+
+### Provare senza WhatsApp
+
+Solo prezzi, senza nessuna chiave (id TCGdex della carta):
+
+```bash
+python -m cardbot.cli prices sv03.5-006 --variant holo --langs "ita, eng, jap"
+```
+
+Ricerca testuale come in chat, senza nessuna chiave (se il bot ti fa domande rispondi nel terminale):
+
+```bash
+python -m cardbot.cli search "MEW 006 ita jap"
+```
+
+Flusso completo da una foto (in locale serve `GOOGLE_VISION_API_KEY`, oppure `PHOTO_READER=claude` con
+`ANTHROPIC_API_KEY`):
+
+```bash
+python -m cardbot.cli simulate foto_carta.jpg --langs "ita, jap"
+```
+
+### Test
+
+```bash
+pytest -q
+```
+
+`tests/test_bugs_audit.py` ha un test per ogni bug trovato nell'audit (B1-B10) che riguarda il server: falliscono
+sul codice di prima e passano con la correzione. I bug solo di interfaccia (pagina carta, segnaposto, layout
+desktop, menu del valore, carta non trovata) sono coperti dai test smoke qui sotto.
+
+**Test smoke dell'interfaccia** (Playwright, solo dipendenza di sviluppo: non entra nell'immagine di produzione).
+Login, collezione, pagina carta, ricerca ed export, ognuno su viewport iPhone 13 e desktop 1366×860. Girano
+contro l'app vera (`tests/e2e_server.py`: catalogo finto dalle fixture, database in memoria, nessuna richiesta
+esterna) e falliscono anche se la pagina ha errori JS, errori in console, risposte HTTP inattese o scroll
+orizzontale.
+
+```bash
+cd web && npm ci && npx playwright install chromium   # la prima volta
+npm run build && npm run test:e2e
+```
+
+### Server webhook
+
+```bash
+uvicorn cardbot.app:app --reload --port 8000
+```
+
+Per ricevere i messaggi da Meta in locale serve un URL HTTPS pubblico, per esempio con
+[cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/):
+
+```bash
+cloudflared tunnel --url http://localhost:8000
+```
+
+L'URL `https://…trycloudflare.com` stampato è quello da usare come *Callback URL* (con `/webhook` in fondo).
+
+## Setup Meta / WhatsApp (Cloud API ufficiale)
+
+1. **Account sviluppatore**: vai su [developers.facebook.com](https://developers.facebook.com), accedi con il tuo
+   account Facebook e registrati come sviluppatore.
+2. **Crea l'app**: *My Apps → Create app*. Scegli il caso d'uso WhatsApp (o tipo *Business*) e collega
+   (o crea) un *Business portfolio*.
+3. **Aggiungi WhatsApp** all'app. Nella pagina *WhatsApp → API Setup* Meta crea un **numero di test gratuito**:
+   - copia il **Phone number ID** in `WHATSAPP_PHONE_NUMBER_ID`;
+   - in *To* aggiungi il **tuo numero** come destinatario e confermalo con il codice ricevuto
+     (il numero di test può scrivere solo a pochi destinatari verificati: per uso personale basta).
+   - il *Temporary access token* dura 24 ore: va bene per una prima prova in `WHATSAPP_TOKEN`.
+4. **App Secret**: *App settings → Basic → App secret* → `WHATSAPP_APP_SECRET`.
+5. **Verify token**: inventa una stringa e mettila in `WHATSAPP_VERIFY_TOKEN`.
+6. **Webhook**: avvia il server e il tunnel, poi in *WhatsApp → Configuration → Webhook*:
+   - *Callback URL*: `https://<tuo-dominio>/webhook`
+   - *Verify token*: lo stesso di `WHATSAPP_VERIFY_TOKEN` → *Verify and save*
+   - in *Webhook fields* sottoscrivi **messages**.
+7. **Token permanente** (al posto di quello da 24 ore): in [business.facebook.com](https://business.facebook.com)
+   → *Settings → Users → System users* → aggiungi un system user (Admin) → *Assign assets*: l'app e il WhatsApp
+   Business Account → *Generate token* con i permessi `whatsapp_business_messaging` e
+   `whatsapp_business_management`, scadenza *Never*. Mettilo in `WHATSAPP_TOKEN`.
+8. **Allowlist**: metti il tuo numero (prefisso senza `+`, es. `393331234567`) in `ALLOWED_WA_IDS`.
+9. **Prova**: dal tuo WhatsApp scrivi *aiuto* al numero di test, poi manda la foto di una carta.
+
+### Costi WhatsApp (verificati a novembre 2026, ricontrolla sulla
+[pagina prezzi Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing))
+
+- Le risposte del bot entro 24 ore dal tuo ultimo messaggio sono *messaggi di servizio*: dal 1° ottobre 2026
+  i primi 1.000 al mese per numero sono gratuiti. Per uso personale resti nella soglia.
+- Le **notifiche** (prossima fase) partono quando non stai scrivendo al bot, quindi oltre la finestra di 24 ore:
+  serve un **template "utility"** approvato da Meta (circa 0,03 $ a messaggio in Italia) e un metodo di pagamento
+  in WhatsApp Manager. Il bot le raggrupperà in un solo messaggio per ciclo.
 
 ## Struttura
 
 ```
-newsBot/
-├── news_bot.py                  # Script principale
-├── requirements.txt             # Dipendenze Python
-└── .github/
-    └── workflows/
-        └── news_bot.yml         # Workflow GitHub Actions
+cardbot/
+├── app.py                 # FastAPI: verifica webhook, firma, allowlist, dedup, elaborazione in background
+├── bot/engine.py          # flusso della conversazione (indipendente dal trasporto)
+├── bot/format.py          # testi in italiano
+├── catalog/tcgdex.py      # client TCGdex con cache e limite di richieste
+├── recognition/ocr.py     # foto con Google Cloud Vision (gratis) e parsing del testo
+├── recognition/vision.py  # Claude vision con output JSON vincolato (alternativa)
+├── recognition/matcher.py # match foto/testo -> carta, punteggio e candidati
+├── recognition/text_query.py # parsing di "MEW 006 reverse ita jap"
+├── prices/                # quotazioni per lingua e scelta dei campi per variante
+├── prices/graded.py       # prezzi PSA 10 (PokemonPriceTracker)
+├── alerts/rules.py        # soglie e confronto (logica pura)
+├── alerts/tracking.py     # carte seguite e prezzi sorvegliati
+├── alerts/outbox.py       # snapshot, notifiche idempotenti, invio a digest (testo o template)
+├── alerts/sources.py      # price guide Cardmarket (ETag) e fallback TCGdex
+├── jobs/poll.py           # job giornaliero
+├── whatsapp/              # client Cloud API e parsing dei webhook
+├── langs.py               # parsing "ita, eng, jap"
+├── db.py                  # SQLAlchemy (SQLite in locale, Postgres in produzione)
+└── cli.py                 # simulatore e lookup prezzi da terminale
+migrations/                # Alembic
+deploy/gcp.sh              # deploy su Google Cloud
+deploy/entrypoint.sh       # avvio container: webhook, job (migra e controlla) o comando
+Dockerfile
 ```
 
-## Note sul timezone
+## Deploy (Google Cloud Run + Neon, uso personale ≈ 0 €)
 
-GitHub Actions usa UTC. Il workflow schedula le esecuzioni sia per CET (UTC+1) che per CEST (UTC+2). Lo script Python verifica l'orario italiano reale con una finestra di ±25 minuti per evitare invii doppi.
+Architettura:
+
+| Pezzo | Servizio | Note |
+|---|---|---|
+| Webhook WhatsApp + app PokeVault | **Cloud Run service** `cardbot` | URL HTTPS pubblico incluso, scala a zero, max 1 istanza |
+| Controllo prezzi giornaliero | **Cloud Run job** `cardbot-poll` | stessa immagine, avviato da Cloud Scheduler alle 04:00 e alle 14:00 (Europe/Rome) |
+| Database | **Neon** (Postgres gestito) | piano Free; lo schema lo crea Alembic a ogni avvio del container |
+| Segreti | **Secret Manager** | token Meta, App Secret, verify token, chiave Anthropic, URL del database |
+
+### Tutto dal telefono
+
+Si può fare tutto dal browser del telefono, senza computer. Per i siti di Meta (developers.facebook.com,
+business.facebook.com, WhatsApp Manager) attiva **"Sito desktop"** nel browser: alcune pagine su mobile rimandano
+all'app o nascondono dei menu.
+
+1. **Neon** (passo 1 qui sotto) e **Meta** (sezione "Setup Meta / WhatsApp", salta il tunnel locale): tutto da browser.
+   Copia i valori in una nota mentre li ottieni.
+2. **Google Cloud**: progetto, fatturazione e budget dalla [console](https://console.cloud.google.com) (passo 2,
+   tranne l'installazione di gcloud, che non serve).
+3. Apri **[Cloud Shell](https://shell.cloud.google.com)**: un terminale nel browser con `gcloud` e `git` già pronti
+   e già collegato al tuo account. Scarica il progetto (se il repository è privato, GitHub chiede utente e un
+   [token personale](https://github.com/settings/personal-access-tokens) con permesso di sola lettura al posto
+   della password):
+
+```bash
+git clone -b claude/vibrant-thompson-q8qql6 https://github.com/Narcosasso/newsBot.git && cd newsBot
+```
+
+4. Crea il `.env` e incolla i valori (in nano: salva con *Ctrl+O*, Invio, esci con *Ctrl+X*; sulla tastiera di
+   Cloud Shell da telefono c'è il tasto *Ctrl*):
+
+```bash
+cp .env.example .env && nano .env
+```
+
+5. Lancia il deploy con il tuo Project ID:
+
+```bash
+PROJECT_ID=cardbot-123456 ./deploy/gcp.sh all
+```
+
+6. Copia il **Callback URL** stampato alla fine e incollalo nel webhook su Meta (passo 4). Poi scrivi *aiuto* al bot.
+
+Il `.env` resta nella cartella personale di Cloud Shell, protetta dal tuo account Google. Se preferisci, cancellalo
+dopo il deploy: i segreti sono già in Secret Manager.
+
+**Foto gratis senza chiavi**: su Cloud Run le foto si leggono con Google Cloud Vision usando l'account di servizio
+del bot (lo script abilita l'API e dà il permesso). `ANTHROPIC_API_KEY` serve solo se scegli `PHOTO_READER=claude`.
+
+**Prezzi PSA 10 (facoltativi)**: crea una chiave gratuita su [pokemonpricetracker.com](https://www.pokemonpricetracker.com)
+(piano Free), mettila in `POKEMONPRICETRACKER_API_KEY` nel `.env` e rilancia `./deploy/gcp.sh secrets` e poi
+`./deploy/gcp.sh deploy`.
+
+**Prezzi CardTrader Zero (facoltativi)**: genera il token API nelle impostazioni del profilo CardTrader e salvalo in
+Secret Manager come `CARDTRADER_TOKEN` (dalla console, oppure nel `.env` e `./deploy/gcp.sh secrets`). Il deploy lo
+passa al servizio e al job se esiste. Il token dà accesso completo all'account: l'app fa solo chiamate GET, mai
+carrello, acquisti o inserzioni, nemmeno nei test.
+
+### 1. Database su Neon
+
+1. Crea un account su [neon.com](https://neon.com) (piano Free, senza carta).
+2. *New project*: regione **AWS Europe (Frankfurt)**, Postgres 16 o successivo.
+3. *Connect* → copia la connection string (va bene quella *pooled*), es.
+   `postgresql://utente:password@ep-xxx-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require`
+4. Mettila in `DATABASE_URL` nel tuo `.env` (il bot aggiunge da solo il driver `psycopg`).
+
+### 2. Progetto Google Cloud
+
+1. Crea un account su [console.cloud.google.com](https://console.cloud.google.com) e un **progetto** (annota il
+   *Project ID*, es. `cardbot-123456`).
+2. *Billing*: collega un account di fatturazione. Serve una carta anche se resti nelle quote gratuite.
+3. **Avviso di budget** (consigliato): *Billing → Budgets & alerts → Create budget*, importo **1 €**, avvisi al
+   50/90/100%. Ti scrive un'email se qualcosa inizia a costare.
+4. Installa la [gcloud CLI](https://cloud.google.com/sdk/docs/install) e accedi:
+
+```bash
+gcloud auth login
+```
+
+### 3. Deploy
+
+Compila il `.env` completo (Meta, Anthropic, Neon, `ALLOWED_WA_IDS`), poi dalla cartella del progetto:
+
+```bash
+PROJECT_ID=cardbot-123456 ./deploy/gcp.sh all
+```
+
+Lo script, rilanciabile:
+
+- `setup` abilita le API (Cloud Run, Scheduler, Secret Manager, Artifact Registry, Cloud Build) e crea due
+  service account con i soli permessi necessari;
+- `secrets` copia in Secret Manager i segreti compilati nel `.env`, passandoli da stdin; crea una nuova versione solo
+  se il valore è cambiato;
+- `deploy` costruisce l'immagine con Cloud Build (`.env` escluso dal caricamento tramite `.gcloudignore`), pubblica
+  il webhook e il job con la stessa immagine e tiene solo le ultime 2 immagini;
+- `schedule` pianifica il job ogni giorno alle 04:00 e alle 14:00 ora italiana;
+- alla fine stampa il **Callback URL**, es. `https://cardbot-xxxx.europe-west1.run.app/webhook`.
+
+### 4. Collega Meta
+
+In *WhatsApp → Configuration → Webhook* sostituisci il Callback URL (quello del tunnel locale) con l'URL stampato,
+stesso verify token, *Verify and save*, campo **messages** sottoscritto. Poi scrivi *aiuto* al bot.
+
+### Se il bot non risponde
+
+Leggi i log del webhook:
+
+```bash
+gcloud run services logs read cardbot --region europe-west1 --limit 30
+```
+
+- **Nessun `POST /webhook`** quando gli scrivi: l'account WhatsApp non è iscritto alla tua app (succede col
+  numero di prova). Iscrivila usando il token permanente del `.env`; `WABA_ID` è l'*ID dell'account di
+  messaggistica* mostrato nella pagina di prova su Meta. Il primo comando legge il token, il secondo controlla
+  le app iscritte, il terzo iscrive la tua.
+
+```bash
+TOKEN=$(grep '^WHATSAPP_TOKEN=' .env | cut -d= -f2-)
+```
+
+```bash
+curl -s "https://graph.facebook.com/v25.0/WABA_ID/subscribed_apps" -H "Authorization: Bearer $TOKEN"; echo
+```
+
+```bash
+curl -s -X POST "https://graph.facebook.com/v25.0/WABA_ID/subscribed_apps" -H "Authorization: Bearer $TOKEN"; echo
+```
+
+- **`POST /webhook` con 403**: `WHATSAPP_APP_SECRET` non corrisponde all'App secret dell'app.
+- **`Messaggio ignorato: il mittente non è in ALLOWED_WA_IDS`**: correggi il numero (prefisso senza `+`).
+- **`WhatsApp send error`**: il token permanente non ha i permessi o l'account WhatsApp non è assegnato
+  all'utente di sistema.
+- `/healthz` su Cloud Run dà un 404 di Google: è un percorso riservato. Usa `/health`.
+
+### Operazioni utili
+
+Eseguire subito il controllo prezzi:
+
+```bash
+gcloud run jobs execute cardbot-poll --region europe-west1 --wait
+```
+
+Log del webhook:
+
+```bash
+gcloud run services logs read cardbot --region europe-west1 --limit 50
+```
+
+Dopo una modifica al codice (immagine, migrazioni, controllo e traffico: vedi «Ordine del deploy»):
+
+```bash
+PROJECT_ID=cardbot-123456 ./deploy/gcp.sh deploy
+```
+
+Dopo aver cambiato un segreto nel `.env`:
+
+```bash
+PROJECT_ID=cardbot-123456 ./deploy/gcp.sh secrets
+```
+
+```bash
+PROJECT_ID=cardbot-123456 ./deploy/gcp.sh deploy
+```
+
+### Ordine del deploy
+
+Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.sh deploy`) o da GitHub, fa:
+
+1. immagine nuova e, con `gcp.sh`, revisione nuova del servizio **senza traffico**;
+2. job `cardbot-poll` sull'immagine nuova;
+3. migrazioni, bloccanti: `gcloud run jobs execute cardbot-poll --args=alembic,upgrade,head --wait`; se falliscono
+   il deploy si ferma. Su Postgres prendono un *advisory lock* di transazione (`pg_advisory_xact_lock`): se intanto
+   sta migrando qualcun altro (il job notturno, un altro deploy) aspettano che finisca e poi trovano lo schema già
+   aggiornato. Tutte le migrazioni girano in un'unica transazione e il lock si libera da solo al commit o al
+   rollback, quindi funziona anche attraverso il pooler di Neon (PgBouncer in transaction mode, l'URL `-pooler`),
+   dove un lock di sessione potrebbe restare preso su una connessione del pooler;
+4. (GitHub) revisione nuova del servizio senza traffico, con l'etichetta `candidata`;
+5. `/health` della revisione nuova (ogni tentativo al massimo 30 secondi): 503 se il database non è alla versione
+   delle migrazioni del codice o non risponde; dopo un minuto di errori il deploy si ferma. La risposta pubblica
+   dice solo `{"status": "ok"}` o `{"status": "errore"}`; le versioni trovate e attese, o l'errore, sono nei log del
+   servizio (`gcloud run services logs read cardbot --region europe-west1`). L'esito resta in memoria 5 minuti se
+   positivo e 5 secondi se negativo, così le chiamate ripetute non interrogano ogni volta il database;
+6. solo allora tutto il traffico va alla revisione nuova.
+
+Il primo deploy in assoluto (servizio ancora inesistente) crea il servizio direttamente, poi esegue le migrazioni.
+
+### Backup, ripristino e tornare indietro
+
+Backup del database prima di un deploy (Cloud Shell; `pg_dump` arriva dall'immagine Docker di Postgres, nessuna
+installazione). Serve la versione **18**, come il server Neon: un `pg_dump` più vecchio del server si rifiuta.
+La connessione viene da Secret Manager e non finisce né sullo schermo né nella cronologia:
+
+```bash
+export DATABASE_URL="$(gcloud secrets versions access latest --secret DATABASE_URL --project cardbot-123456)"
+docker run --rm -e DATABASE_URL postgres:18 sh -c 'pg_dump --format=custom --no-owner --no-privileges "$DATABASE_URL"' > cardbot-$(date +%Y%m%d-%H%M).dump
+docker run --rm -i postgres:18 pg_restore --list < cardbot-AAAAMMGG-HHMM.dump | grep "TABLE DATA"   # controllo: elenca le tabelle salvate
+```
+
+Ripristino (sostituisce tutto il contenuto del database con quello del backup): prima ferma il controllo notturno,
+poi ripristina, poi riattivalo.
+
+```bash
+gcloud scheduler jobs pause cardbot-poll-daily --location europe-west1
+docker run --rm -i -e DATABASE_URL postgres:18 sh -c 'pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction -d "$DATABASE_URL"' < cardbot-AAAAMMGG-HHMM.dump
+gcloud scheduler jobs resume cardbot-poll-daily --location europe-west1
+```
+
+In alternativa Neon ripristina il database a un istante qualsiasi delle ultime ore (console Neon, *Restore*).
+
+**Tornare indietro**, secondo il punto in cui il deploy si è fermato. Durante il ritorno indietro ferma il
+controllo notturno (`gcloud scheduler jobs pause cardbot-poll-daily --location europe-west1`, poi `resume`): il job
+notturno riapplica le migrazioni della sua immagine prima di partire e annullerebbe un downgrade fatto a metà.
+Prima annota l'immagine precedente (il
+registro tiene le ultime 2, `deploy/artifact-cleanup.json`) e la versione dello schema prima del deploy (nei log
+dell'esecuzione delle migrazioni: `Running upgrade 0007 -> 0008`):
+
+```bash
+gcloud run revisions list --service cardbot --region europe-west1          # la prima è la più recente
+gcloud run revisions describe NOME-REVISIONE-PRECEDENTE --region europe-west1 --format 'value(spec.containers[0].image)'
+```
+
+- **Migrazioni fallite (passo 3).** Il traffico non si è mai spostato e su Postgres le migrazioni sono in una
+  transazione: lo schema è rimasto quello di prima. Rimetti solo il job sull'immagine precedente:
+  `gcloud run jobs update cardbot-poll --region europe-west1 --image IMMAGINE-PRECEDENTE`.
+- **`/health` fallito (passo 5).** Il traffico è ancora sulla revisione precedente, ma lo schema è già migrato e il
+  job è sull'immagine nuova. Il servizio vecchio funziona con lo schema nuovo (le colonne nuove hanno valori
+  predefiniti), quindi puoi correggere e ripubblicare. Per tornare indietro del tutto, vedi il punto seguente.
+- **Problema scoperto dopo (traffico già sulla revisione nuova).** Nell'ordine:
+  1. traffico alla revisione precedente:
+     `gcloud run services update-traffic cardbot --region europe-west1 --to-revisions NOME-REVISIONE-PRECEDENTE=100`;
+  2. schema alla versione di prima, **finché il job è ancora sull'immagine nuova** (l'unica che conosce le
+     migrazioni nuove): ripristina il backup, oppure
+     `gcloud run jobs execute cardbot-poll --region europe-west1 --args=alembic,downgrade,0007 --wait`
+     (al posto di `0007` la versione annotata; i dati delle colonne tolte si perdono);
+  3. job sull'immagine precedente:
+     `gcloud run jobs update cardbot-poll --region europe-west1 --image IMMAGINE-PRECEDENTE`.
+
+  L'ordine conta: prima il traffico (il codice vecchio funziona con lo schema nuovo, quello nuovo non con lo
+  schema vecchio), poi lo schema, infine il job. Se rimetti il job sull'immagine vecchia senza il passo 2, il
+  controllo notturno si ferma («Can't locate revision»): non conosce la versione dello schema. Fra il passo 1 e il
+  passo 2 il servizio vecchio funziona, ma il suo `/health` risponde 503 se è già una versione con questo
+  controllo (schema diverso dal suo): è atteso, Cloud Run non usa `/health` per decidere il traffico. Anche il
+  downgrade prende il lock delle migrazioni, quindi non si sovrappone a un deploy partito nel frattempo. Per
+  tornare all'ultima versione: `--to-latest`.
+
+### Deploy automatico da GitHub (senza chiavi)
+
+`.github/workflows/deploy.yml` pubblica quando una modifica entra in `main`: prima pytest (SQLite e Postgres), build
+dell'app e test smoke con Playwright (`tests.yml`), poi i passi di «Ordine del deploy». Se un passo fallisce il
+traffico resta sulla revisione precedente. GitHub non ha chiavi di Google: chiede ogni volta un token temporaneo con
+Workload Identity Federation, accettato solo dal branch `main` del repository `Narcosasso/newsBot`, controllato sia
+per nome sia per ID numerico (un repository omonimo creato da altri non passa).
+
+Configurazione, una volta sola, in Cloud Shell (dopo almeno un `./deploy/gcp.sh deploy`). Il nome va scritto con le
+maiuscole esatte:
+
+```bash
+PROJECT_ID=cardbot-123456 GITHUB_REPO=Narcosasso/newsBot GITHUB_REPO_ID=1222941256 ./deploy/github-wif.sh
+```
+
+Crea il service account `cardbot-deployer` con i soli permessi per pubblicare: scrivere immagini nel repository
+`cloud-run-source-deploy`, aggiornare il servizio `cardbot` e il job `cardbot-poll` e avviare il job con gli
+argomenti delle migrazioni, farli girare come `cardbot-runtime`. Nessun accesso a segreti, database o altre risorse
+del progetto. Alla fine stampa le 4 variabili da creare su GitHub (*Settings > Secrets and variables > Actions >
+Variables*: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`; non sono segreti) e l'ambiente
+`production` (con *Required reviewers* se vuoi approvare ogni pubblicazione). Variabili d'ambiente, segreti e
+impostazioni del servizio restano quelli messi da `gcp.sh`: il workflow cambia solo l'immagine. Si può lanciare
+anche a mano (*Actions > Deploy > Run workflow*). Si può rilanciare: aggiorna condizione e permessi.
+
+### Costi attesi (quote verificate a novembre 2026, ricontrolla le pagine ufficiali)
+
+- **Cloud Run**: il webhook usa la CPU sempre allocata, perché la foto si elabora dopo aver già risposto a Meta.
+  Quota gratuita mensile con questa modalità: 240.000 vCPU-secondi e 450.000 GiB-secondi
+  ([prezzi](https://cloud.google.com/run/pricing)). Un'istanza resta accesa fino a circa 15 minuti dopo l'ultimo
+  messaggio, quindi circa 900 vCPU-secondi per conversazione: circa 250 conversazioni al mese gratis. Il job usa
+  circa un minuto al giorno.
+- **Cloud Scheduler**: 3 job gratuiti per account di fatturazione (ne usiamo 1).
+- **Secret Manager, Artifact Registry, Cloud Build**: nelle quote gratuite con questo uso.
+- **Neon Free**: 1 GB e 100 ore di calcolo al mese per progetto; il database si sospende dopo 5 minuti di
+  inattività (il primo messaggio dopo una pausa è più lento di uno o due secondi).
+- **Google Cloud Vision**: le prime 1.000 foto al mese sono gratuite.
+- **PokemonPriceTracker Free**: 100 crediti al giorno; ogni carta PSA 10 costa 2 crediti (ricerca in chat o
+  controllo giornaliero). Il bot tiene in memoria i risultati per 6 ore e lascia 20 crediti di riserva al controllo
+  notturno; il piano gratuito è per uso personale.
+- Restano i costi d'uso già visti: i template WhatsApp oltre le 24 ore (circa 0,03 $) e, solo se scegli Claude per
+  le foto, circa 1-4 centesimi a foto.
+
+### Database e migrazioni
+
+Lo schema è gestito da **Alembic** (`migrations/`). In produzione le migrazioni le esegue il deploy, prima di dare
+il traffico alla revisione nuova (vedi «Ordine del deploy»); il job notturno le riapplica prima di partire e
+`/health` risponde 503 se lo schema non è alla versione del codice. In locale con SQLite le tabelle si creano da sole. Se cambi i modelli in `cardbot/db.py`:
+
+```bash
+alembic revision --autogenerate -m "descrizione"
+```
+
+Il test `tests/test_migrations.py` fallisce se migrazioni e modelli non coincidono.
+
+La migrazione `0008` (dicembre 2026) aggiunge solo colonne e una tabella: condizione (NM per tutte le carte già in
+collezione), gradazione, prezzo e data d'acquisto su `collection_items`, e `custom_images` per le tue foto.
+`tests/test_fase2.py` parte da un database allo schema `0007` con carte vere, lo aggiorna e controlla che
+collezione, quantità, foto e valori si leggano come prima; poi torna indietro senza perdere righe.
+
+La `0009` mette condizione, casa e voto nel vincolo unico (una riga per copia; casa e voto vuoti, non NULL, per
+le carte non gradate) e li aggiunge alle carte degli scambi. `tests/test_copies.py` la prova avanti e indietro:
+tornando alla `0008` le copie della stessa carta si fondono in una riga con la quantità sommata.
