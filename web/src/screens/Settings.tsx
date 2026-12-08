@@ -2,6 +2,9 @@ import { useEffect, useState } from "preact/hooks";
 import { api, forgetAll, session } from "../api";
 import { Icon } from "../ui";
 import { shareInvite } from "./Friends";
+import { setThemePref, themePref, type ThemePref } from "../theme";
+
+const THEMES: [ThemePref, string][] = [["auto", "Automatico"], ["light", "Chiaro"], ["dark", "Scuro"]];
 
 const isStandalone = () =>
   window.matchMedia("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
@@ -23,6 +26,8 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [nameMsg, setNameMsg] = useState<string | null>(null);
+  const [theme, setTheme] = useState<ThemePref>(themePref());
+  const chooseTheme = (t: ThemePref) => { setThemePref(t); setTheme(t); };
   useEffect(() => { api.me().then((m) => setName(m.name)).catch(() => {}); }, []);
   const saveName = async () => {
     try { setNameMsg(`Ora ti chiami ${(await api.rename(name.trim())).name}.`); } catch (e) { setNameMsg((e as Error).message); }
@@ -106,6 +111,14 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
     <div class="modal" onClick={onClose}>
       <div class="modal-card" onClick={(e) => e.stopPropagation()}>
         <h2>Impostazioni</h2>
+
+        <h3>Aspetto</h3>
+        <div class="segmented flush" role="radiogroup" aria-label="Tema">
+          {THEMES.map(([id, label]) => (
+            <button role="radio" aria-checked={theme === id} class={theme === id ? "on" : ""} onClick={() => chooseTheme(id)}>{label}</button>
+          ))}
+        </div>
+        <p class="muted small">Automatico segue il tema chiaro o scuro del telefono.</p>
 
         <h3><Icon name="bell" size={18} /> Notifiche</h3>
         <p class="muted small">Gli avvisi sui prezzi delle carte che segui arrivano qui come notifica, oltre che su WhatsApp.</p>

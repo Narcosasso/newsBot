@@ -345,7 +345,7 @@ sul codice di prima e passano con la correzione. I bug solo di interfaccia (pagi
 desktop, menu del valore, carta non trovata) sono coperti dai test smoke qui sotto.
 
 **Test smoke dell'interfaccia** (Playwright, solo dipendenza di sviluppo: non entra nell'immagine di produzione).
-Login, collezione, pagina carta, ricerca ed export, ognuno su viewport iPhone 13 e desktop 1366×860. Girano
+Login, collezione, pagina carta, ricerca, export e scelta del tema, ognuno su viewport iPhone 13 e desktop 1366×860. Girano
 contro l'app vera (`tests/e2e_server.py`: catalogo finto dalle fixture, database in memoria, nessuna richiesta
 esterna) e falliscono anche se la pagina ha errori JS, errori in console, risposte HTTP inattese o scroll
 orizzontale.
@@ -354,6 +354,25 @@ orizzontale.
 cd web && npm ci && npx playwright install chromium   # la prima volta
 npm run build && npm run test:e2e
 ```
+
+`web/e2e/contrast.spec.ts` misura sui colori veri della pagina, in tema chiaro e scuro, il contrasto del testo che
+conta (prezzi, variazioni verdi e rosse, etichette sulle foto, testo secondario) e fallisce sotto 4,5:1 (WCAG AA).
+
+**Schermate** delle pagine principali (login, collezione, pagina carta, ricerca, espansioni, Pokédex, amici,
+scambio, impostazioni, menu) in tema chiaro e scuro, telefono e desktop, in `docs/screenshots/`. Per rifarle
+dopo una modifica all'aspetto:
+
+```bash
+cd web && npm run build && npm run screenshots
+```
+
+### Aspetto: tema «Vetrina»
+
+Chiaro color carta oppure scuro caldo; in *Impostazioni > Aspetto* si sceglie Automatico (segue il telefono),
+Chiaro o Scuro, e la scelta resta sul dispositivo. Colori come variabili CSS in cima a `web/src/styles.css`
+(`:root` chiaro, `:root[data-theme="dark"]` scuro); `web/src/theme.ts` e uno script in `index.html` applicano il
+tema prima del primo disegno. Caratteri di sistema (titoli e prezzi con grazie: New York su iPhone, Georgia
+altrove), nessuna dipendenza in più. Carte in 2 colonne sul telefono, 4 su tablet, griglia larga su desktop.
 
 ### Server webhook
 

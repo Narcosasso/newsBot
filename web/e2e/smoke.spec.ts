@@ -110,3 +110,21 @@ test("export CSV dalla collezione", async ({ page }) => {
   expect(rows).toHaveLength(4);
   expect(text).toContain("Flabébé");
 });
+
+test("tema: chiaro, scuro, automatico dalle impostazioni", async ({ page }) => {
+  await signIn(page);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/#/collection");
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  expect(await theme()).toBe("light");
+  await page.getByRole("button", { name: "Impostazioni" }).click();
+  await page.getByRole("radio", { name: "Scuro" }).click();
+  expect(await theme()).toBe("dark");
+  await page.reload();                                   // la scelta resta
+  expect(await theme()).toBe("dark");
+  await page.getByRole("button", { name: "Impostazioni" }).click();
+  await page.getByRole("radio", { name: "Automatico" }).click();
+  expect(await theme()).toBe("light");
+  await page.emulateMedia({ colorScheme: "dark" });      // automatico segue il sistema
+  await expect.poll(theme).toBe("dark");
+});

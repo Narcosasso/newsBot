@@ -18,16 +18,18 @@ from cardbot import images
 from cardbot.app import Container, create_app
 from cardbot.collections.service import get_or_create_collection, today, upsert_item
 from cardbot.config import Settings
-from cardbot.db import PriceHistory, get_or_create_user, make_engine, make_session_factory, utcnow
+from cardbot.db import Friendship, PriceHistory, get_or_create_user, make_engine, make_session_factory, utcnow
 from cardbot.prices.service import PriceService
 from cardbot.push import PushSender
 from cardbot.recognition.matcher import CardMatcher
+from cardbot.trades import create_trade
 from tests.conftest import CHARIZARD_FILTERS, FakeCatalog
 from tests.test_app_api import FakeFx, FakeReader
 from tests.test_graded import FakeGraded
 
 PIN = "482915"
 OWNER = "393330000000"
+FRIEND = "393330000001"
 WEB_DIST = Path(__file__).parents[1] / "web" / "dist"
 TCGDEX = "https://assets.tcgdex.net/en/sv/sv03.5"
 
@@ -39,6 +41,8 @@ CARDS = [
     ("xy-flabebe", "Flabébé", "Fiamme Fantasma", "154/128", 1, None, None, None),
 ]
 
+# Numeri del Pokédex già noti: la pagina Pokédex non riscarica le carte (col catalogo finto cambierebbe i prezzi).
+DEX = {"sv03.5-199": "6", "sv03.5-006": "6", "30th-c-022": "484", "xy-flabebe": "669"}
 RARITY = {"sv03.5-199": "Special illustration rare", "sv03.5-006": "Double rare", "30th-c-022": "Rare"}
 # Dettagli della copia: una gradata comprata, una giocata comprata, le altre NM senza acquisto.
 DETAILS = {
@@ -66,12 +70,26 @@ def seed(sessions) -> None:
             item.number_label, item.unit_price, item.id_product = number, price, pid
             item.price_updated_at = utcnow()
             item.rarity = RARITY.get(card_id)
+            item.dex_ids = DEX[card_id]
             for field, value in DETAILS.get(card_id, {}).items():
                 setattr(item, field, value)
         for days_ago in (3, 2, 1):      # storico: il Charizard 199 sale, il 006 resta fermo
             day = today() - timedelta(days=days_ago)
             s.add(PriceHistory(id_product=1, fields="base", day=day, trend=300.0 - days_ago * 2))
             s.add(PriceHistory(id_product=2, fields="base", day=day, trend=3.5))
+        s.commit()
+        # Un amico con una carta e uno scambio proposto a te: schermate Amici e Scambi non vuote.
+        friend, _ = get_or_create_user(s, FRIEND)
+        friend.display_name = "Marco"
+        s.add_all([Friendship(user_id=user.id, friend_id=friend.id), Friendship(user_id=friend.id, friend_id=user.id)])
+        fcol = get_or_create_collection(s, friend, "Le mie carte")
+        theirs = upsert_item(s, fcol, card_id="sv03.5-006", catalog_lang="en", variant="holo", lang="en", quantity=1,
+                             name="Charizard ex", set_id="sv03.5", set_name="151", image=f"{TCGDEX}/006/low.webp")
+        theirs.number_label, theirs.unit_price, theirs.id_product = "006/165", 3.50, 2
+        theirs.dex_ids = "6"
+        s.flush()
+        mine = next(i for i in col.items if i.card_id == "30th-c-022")
+        create_trade(s, friend, user.id, give=[(theirs.id, 1)], take=[(mine.id, 1)], message="Ti va lo scambio?")
         s.commit()
 
 
