@@ -529,9 +529,11 @@ Lo script, rilanciabile:
   se il valore è cambiato;
 - `deploy` costruisce l'immagine con Docker in Cloud Shell, come il deploy da GitHub (`.env` escluso tramite
   `.dockerignore`; senza attestazioni, quindi una sola versione nel registro per ogni deploy), pubblica il webhook e
-  il job con la stessa immagine, protegge le immagini della revisione attiva e della precedente e attiva la pulizia
-  del registro (vedi «Immagini nel registro e pulizia»);
-- `immagini` fa solo l'ultima parte: tag sulle immagini in uso e regola di pulizia;
+  il job con la stessa immagine e mette i tag che proteggono dalla pulizia del registro le immagini della revisione
+  attiva e della precedente (vedi «Immagini nel registro e pulizia»);
+- `immagini` fa solo l'ultima parte, i tag sulle immagini in uso;
+- `pulizia-on` attiva la pulizia del registro, `pulizia-off` la rimette in prova: nessun altro comando né il deploy
+  da GitHub la toccano;
 - `schedule` pianifica il job ogni giorno alle 04:00 e alle 14:00 ora italiana;
 - alla fine stampa il **Callback URL**, es. `https://cardbot-xxxx.europe-west1.run.app/webhook`.
 
@@ -624,7 +626,7 @@ Il servizio non applica migrazioni all'avvio. Il deploy, manuale (`./deploy/gcp.
 7. tag `attiva` sull'immagine della revisione nuova e `precedente` su quella che aveva il traffico fino a un attimo
    prima (`deploy/proteggi-immagini.sh`): la pulizia del registro non le cancella mai. Se questo passo fallisce il
    traffico è già sulla revisione nuova; il deploy risulta comunque fallito, così te ne accorgi: rilancia
-   `./deploy/gcp.sh immagini`.
+   `./deploy/gcp.sh immagini`. Il deploy non attiva né modifica la regola di pulizia.
 
 Il primo deploy in assoluto (servizio ancora inesistente) crea il servizio direttamente, poi esegue le migrazioni.
 
@@ -639,23 +641,25 @@ Le immagini stanno in Artifact Registry, repository `cloud-run-source-deploy` (q
 - **tiene** le ultime 5 versioni, qualunque siano;
 - **cancella** le altre dopo un giorno.
 
-Le regole *Keep* vincono sempre su quelle *Delete*. Le immagini fino al deploy #1 compreso sono indici OCI con tre
-versioni (indice, immagine amd64, attestazione): `proteggi-immagini.sh` mette il tag anche sulle versioni figlie
-(`attiva-1`, `attiva-2`, …), altrimenti la pulizia le cancellerebbe e l'indice protetto non funzionerebbe più.
+Le regole *Keep* vincono sempre su quelle *Delete*. Il tag va sul digest che Cloud Run ha registrato per la
+revisione (`status.imageDigest`), cioè l'immagine che la revisione esegue davvero. Le immagini fino al deploy #1
+compreso sono indici OCI con tre versioni (indice, immagine amd64, attestazione), ma Cloud Run registra il digest
+dell'immagine amd64: è quella che riceve il tag, l'indice e l'attestazione non servono per ripartire. Le immagini
+nuove non sono indici (`--provenance=false --sbom=false`).
 
-**Una volta sola**, per passare dalla regola vecchia (ultime 2, ora in *dry run*) a questa, in Cloud Shell:
+**Attivare la pulizia** è un passo manuale ed esplicito: nessun deploy lo fa. Una volta sola, in Cloud Shell:
 
 ```bash
-PROJECT_ID=cardbot-514522 ./deploy/proteggi-immagini.sh      # tag su revisione attiva e precedente
-gcloud artifacts docker images list europe-west1-docker.pkg.dev/cardbot-514522/cloud-run-source-deploy/cardbot \
-  --include-tags --format 'table(version, tags, createTime)'  # controlla: attiva, precedente e i figli
-gcloud artifacts repositories set-cleanup-policies cloud-run-source-deploy --location europe-west1 \
-  --project cardbot-514522 --policy deploy/artifact-cleanup.json --no-dry-run
+PROJECT_ID=cardbot-514522 ./deploy/gcp.sh immagini      # tag "attiva" e "precedente" sulle immagini in uso
+PROJECT_ID=cardbot-514522 ./deploy/gcp.sh pulizia-on    # mostra immagini e tag, chiede conferma, attiva la pulizia
 ```
 
-(`./deploy/gcp.sh immagini` fa i primi due passi e il terzo in un colpo solo.) Lo script sceglie come precedente la
-revisione creata subito prima di quella attiva: se è una candidata scartata, indica tu quella giusta,
-`./deploy/proteggi-immagini.sh REVISIONE-ATTIVA REVISIONE-PRECEDENTE`. Dopo, ogni deploy sposta i tag da solo.
+`pulizia-on` elenca le immagini con i loro tag: controlla che `attiva` e `precedente` siano sulle immagini delle
+revisioni giuste (`gcloud run revisions describe NOME --region europe-west1 --format 'value(status.imageDigest)'`)
+prima di rispondere `s`. Per rimetterla in prova senza cancellare niente: `./deploy/gcp.sh pulizia-off`.
+Lo script dei tag sceglie come precedente la revisione creata subito prima di quella attiva: se è una candidata
+scartata, indica tu quella giusta, `./deploy/gcp.sh immagini REVISIONE-ATTIVA REVISIONE-PRECEDENTE`. Dopo,
+ogni deploy sposta i tag da solo.
 
 ### Backup, ripristino e tornare indietro
 

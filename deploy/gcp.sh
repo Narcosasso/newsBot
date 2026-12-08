@@ -7,7 +7,9 @@
 #   PROJECT_ID=mio-progetto ./deploy/gcp.sh deploy     # build dell'immagine, servizio e job
 #   PROJECT_ID=mio-progetto ./deploy/gcp.sh schedule   # job ogni giorno alle 04:00 e alle 14:00 ora italiana
 #   PROJECT_ID=mio-progetto ./deploy/gcp.sh url        # URL del webhook da inserire su Meta
-#   PROJECT_ID=mio-progetto ./deploy/gcp.sh immagini   # protegge le immagini in uso e attiva la pulizia del registro
+#   PROJECT_ID=mio-progetto ./deploy/gcp.sh immagini   # tag "attiva" e "precedente" sulle immagini in uso
+#   PROJECT_ID=mio-progetto ./deploy/gcp.sh pulizia-on # attiva la pulizia del registro (una volta, a mano)
+#   PROJECT_ID=mio-progetto ./deploy/gcp.sh pulizia-off # la rimette in prova (dry run): non cancella niente
 #
 # Ogni comando si può rilanciare: aggiorna ciò che esiste già.
 set -euo pipefail
@@ -172,21 +174,36 @@ print(max(traffic, key=lambda t: t.get("percent", 0))["revisionName"])')"
     gc run services update-traffic "$SERVICE" --region "$REGION" --to-revisions "$revision=100"
   fi
   rm -f "$envfile"
-  protect_images "$revision" "$prima"
   cmd_url
+  protect_images "$revision" "$prima"
 }
 
-# Tag "attiva" e "precedente" sulle immagini in uso (deploy/proteggi-immagini.sh), poi la regola di pulizia:
-# tiene quelle due e le ultime 5 versioni, cancella il resto dopo un giorno (quota gratuita: 0,5 GB). Se i tag non
-# si possono mettere la pulizia non viene attivata, così non tocca le immagini in uso.
+# Tag "attiva" e "precedente" sulle immagini in uso (deploy/proteggi-immagini.sh). Non tocca la regola di pulizia:
+# quella si attiva solo a mano, con "pulizia-on". Se fallisce lo dice e il comando esce con errore.
 protect_images() {
-  if PROJECT_ID="$PROJECT_ID" REGION="$REGION" SERVICE="$SERVICE" "$(dirname "$0")/proteggi-immagini.sh" "$@"; then
-    gc artifacts repositories set-cleanup-policies "$REPO" --location "$REGION" \
-      --policy "$(dirname "$0")/artifact-cleanup.json" --no-dry-run >/dev/null \
-      || echo "ATTENZIONE: regola di pulizia delle immagini non impostata" >&2
-  else
-    echo "ATTENZIONE: immagini in uso non protette, pulizia del registro non attivata" >&2
-  fi
+  PROJECT_ID="$PROJECT_ID" REGION="$REGION" SERVICE="$SERVICE" "$(dirname "$0")/proteggi-immagini.sh" "$@" || {
+    echo "ATTENZIONE: tag sulle immagini in uso non aggiornati. Non attivare la pulizia del registro finché" \
+         "'$0 immagini' non va a buon fine." >&2
+    return 1
+  }
+}
+
+# Regola di pulizia (deploy/artifact-cleanup.json): tiene attiva*, precedente* e le ultime 5 versioni, cancella il
+# resto dopo un giorno. Nessun deploy la attiva: è un passo esplicito, dopo aver controllato i tag.
+cleanup_policy() {
+  gc artifacts repositories set-cleanup-policies "$REPO" --location "$REGION" \
+    --policy "$(dirname "$0")/artifact-cleanup.json" "$1"
+}
+
+cmd_cleanup_on() {
+  local answer
+  echo "Immagini nel registro e loro tag (devono esserci \"attiva\" e \"precedente\"):"
+  gc artifacts docker images list "${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}" \
+    --include-tags --format 'table(version, tags, createTime)'
+  read -r -p "Attivo la pulizia? Cancellerà davvero le versioni non protette [s/N] " answer
+  [ "$answer" = "s" ] || { echo "Nessuna modifica."; return 0; }
+  cleanup_policy --no-dry-run
+  echo "Pulizia attiva. Per rimetterla in prova: $0 pulizia-off"
 }
 
 cmd_schedule() {
@@ -217,7 +234,9 @@ case "${1:-}" in
   deploy) cmd_deploy ;;
   schedule) cmd_schedule ;;
   url) cmd_url ;;
-  immagini) protect_images ;;   # revisione con il traffico e quella creata subito prima
+  immagini) shift; protect_images "$@" ;;   # [ATTIVA [PRECEDENTE]]; senza: quella con il traffico e la precedente
+  pulizia-on) cmd_cleanup_on ;;
+  pulizia-off) cleanup_policy --dry-run; echo "Pulizia in prova (dry run): non cancella niente." ;;
   all) cmd_setup; cmd_secrets; cmd_deploy; cmd_schedule ;;
-  *) sed -n '2,11p' "$0"; exit 1 ;;
+  *) sed -n '2,13p' "$0"; exit 1 ;;
 esac
