@@ -17,7 +17,8 @@ from cardbot import images
 from cardbot.collections.checklist import ChecklistError, ChecklistImporter, ChecklistPlan, parse_checklist
 from cardbot.collections.importer import CollectionImporter, ImportFormatError, parse_export
 from cardbot.collections.service import (
-    apply_checklist, apply_plan, collection_totals, get_or_create_collection, owned_card_ids, purchase_totals,
+    apply_checklist, apply_plan, collection_totals, find_copy, get_or_create_collection, owned_card_ids,
+    purchase_totals,
     record_value, refresh_items, today, upsert_item, value_history,
 )
 from cardbot.accounts import wishlist_of
@@ -42,6 +43,10 @@ class ItemBody(BaseModel):
     lang: str = Field(max_length=8)
     quantity: int = Field(ge=0, le=999)
     wishlist: bool = False   # True: nella lista desideri (lang "any" = qualsiasi lingua)
+    # Quale copia (righe diverse per condizione e gradazione); se mancano: NM non gradata.
+    condition: str = "NM"
+    grading_company: str | None = None
+    grade: str | None = None
 
 
 class ChecklistBody(BaseModel):
@@ -66,6 +71,8 @@ class DetailsBody(BaseModel):
     grade: str | None = None
     purchase_price: float | None = Field(default=None, ge=0, le=1_000_000)
     purchase_date: date | None = None
+    # Solo alcune copie della riga (es. ne hai 3 e ne fai gradare 1): passano in una riga a parte.
+    copies: int | None = Field(default=None, ge=1, le=999)
 
 
 class TargetBody(BaseModel):
@@ -81,7 +88,7 @@ def item_json(i: CollectionItem) -> dict[str, Any]:
         "total": round(i.unit_price * i.quantity, 2) if i.unit_price is not None else None,
         "needs_review": i.needs_review, "added_at": i.added_at.isoformat() if i.added_at else None,
         "dex_ids": [int(n) for n in (i.dex_ids or "").split(",") if n], "target_price": i.target_price,
-        "condition": i.condition or "NM", "grading_company": i.grading_company, "grade": i.grade,
+        "condition": i.condition or "NM", "grading_company": i.grading_company or None, "grade": i.grade or None,
         "purchase_price": i.purchase_price,
         "purchase_date": i.purchase_date.isoformat() if i.purchase_date else None,
     }
@@ -118,6 +125,21 @@ def export_csv(col: Collection) -> str:
             i.card_id,
         ])
     return out.getvalue()
+
+
+def copy_identity(condition: str, grading_company: str | None, grade: str | None) -> tuple[str, str, str]:
+    """Condizione, casa e voto validati e normalizzati ("" = non gradata). HTTPException 422 se non validi."""
+    company = (grading_company or "").strip().upper()
+    grade_ = (grade or "").strip().replace(",", ".")
+    if condition not in CONDITIONS:
+        raise HTTPException(422, "Condizione non valida")
+    if company and company not in GRADERS:
+        raise HTTPException(422, "Casa di gradazione non valida")
+    if bool(company) != bool(grade_):
+        raise HTTPException(422, "Per una carta gradata servono sia la casa sia il voto")
+    if grade_ and not GRADE_RE.match(grade_):
+        raise HTTPException(422, "Voto non valido: da 1 a 10, anche con il mezzo punto")
+    return condition, company, grade_
 
 
 def add_collection_routes(router: APIRouter, current_user: Callable, db: Callable, container: Callable) -> None:
@@ -269,9 +291,10 @@ def add_collection_routes(router: APIRouter, current_user: Callable, db: Callabl
         card = await c.catalog.get_card(body.catalog_lang, body.card_id)
         if card is None:
             raise HTTPException(404, "Carta non trovata")
-        existing = (session.query(CollectionItem)
-                    .filter_by(collection_id=col.id, catalog_lang=body.catalog_lang, card_id=body.card_id,
-                               variant=body.variant, lang=body.lang).one_or_none())
+        condition, company, grade = copy_identity(body.condition, body.grading_company, body.grade)
+        existing = find_copy(session, col.id, card_id=body.card_id, catalog_lang=body.catalog_lang,
+                             variant=body.variant, lang=body.lang, condition=condition, grading_company=company,
+                             grade=grade)
         if body.quantity == 0:
             if existing is not None:
                 session.delete(existing)
@@ -281,7 +304,8 @@ def add_collection_routes(router: APIRouter, current_user: Callable, db: Callabl
             return {"item": None, "owned": owned_for(session, user, body.card_id, body.catalog_lang)}
         item = upsert_item(session, col, card_id=body.card_id, catalog_lang=body.catalog_lang,
                            variant=body.variant, lang=body.lang, quantity=body.quantity,
-                           name=card.get("name", ""), source="app")
+                           name=card.get("name", ""), source="app", condition=condition,
+                           grading_company=company, grade=grade)
         item.needs_review = False
         session.commit()
         item_id = item.id
@@ -308,23 +332,32 @@ def add_collection_routes(router: APIRouter, current_user: Callable, db: Callabl
         item = session.get(CollectionItem, item_id)
         if item is None or item.collection.user_id != user.id:
             raise HTTPException(404, "Non trovato")
-        company = (body.grading_company or "").strip().upper() or None
-        grade = (body.grade or "").strip().replace(",", ".") or None
-        if body.condition not in CONDITIONS:
-            raise HTTPException(422, "Condizione non valida")
-        if company is not None and company not in GRADERS:
-            raise HTTPException(422, "Casa di gradazione non valida")
-        if (company is None) != (grade is None):
-            raise HTTPException(422, "Per una carta gradata servono sia la casa sia il voto")
-        if grade is not None and not GRADE_RE.match(grade):
-            raise HTTPException(422, "Voto non valido: da 1 a 10, anche con il mezzo punto")
+        condition, company, grade = copy_identity(body.condition, body.grading_company, body.grade)
         if body.purchase_date is not None and not date(1996, 1, 1) <= body.purchase_date <= today():
             raise HTTPException(422, "Data d'acquisto non valida")
-        item.condition, item.grading_company, item.grade = body.condition, company, grade
-        item.purchase_price = round(body.purchase_price, 2) if body.purchase_price is not None else None
-        item.purchase_date = body.purchase_date
+        if body.copies is not None and body.copies > item.quantity:
+            raise HTTPException(422, f"Ne hai solo {item.quantity}")
+        same = (condition, company, grade) == (item.condition, item.grading_company or "", item.grade or "")
+        other = None if same else find_copy(
+            session, item.collection_id, card_id=item.card_id, catalog_lang=item.catalog_lang, variant=item.variant,
+            lang=item.lang, condition=condition, grading_company=company, grade=grade)
+        if other is not None:
+            raise HTTPException(409, "Hai già una riga per questa copia (stessa condizione e gradazione): "
+                                     "cambia la quantità di quella")
+        target = item
+        if body.copies is not None and body.copies < item.quantity:
+            if same:
+                raise HTTPException(422, "Per separare alcune copie cambia la condizione o la gradazione")
+            # Solo alcune copie: passano in una riga nuova con gli stessi dati della carta.
+            item.quantity -= body.copies
+            target = CollectionItem(**{c.key: getattr(item, c.key) for c in CollectionItem.__table__.columns
+                                       if c.key not in ("id", "quantity", "added_at")}, quantity=body.copies)
+            session.add(target)
+        target.condition, target.grading_company, target.grade = condition, company, grade
+        target.purchase_price = round(body.purchase_price, 2) if body.purchase_price is not None else None
+        target.purchase_date = body.purchase_date
         session.commit()
-        return {"item": item_json(item)}
+        return {"item": item_json(target), "owned": owned_for(session, user, item.card_id, item.catalog_lang)}
 
     @router.post("/collection-items/{item_id}/confirm")
     def confirm_item(item_id: int, user: User = Depends(current_user),

@@ -4,6 +4,9 @@ import { date, LANG_CHIPS, plural, price } from "../format";
 import { go, openCard } from "../nav";
 import { CardImage, Header, Icon, Spinner } from "../ui";
 
+/** Quale copia: "PSA 10" per le gradate, altrimenti la condizione (NM, EX…). */
+const copyLabel = (c: { condition?: string; grading_company?: string | null; grade?: string | null }) =>
+  c.grading_company ? `${c.grading_company} ${c.grade}` : (c.condition ?? "NM");
 const flag = (code: string) => LANG_CHIPS.find((l) => l.code === code)?.flag ?? "";
 const STATUS: Record<Trade["status"], string> = {
   proposed: "In attesa di risposta", accepted: "Accettato: scambiatevi le carte", rejected: "Rifiutato",
@@ -356,7 +359,7 @@ function TradeComposer({ friend, initialTake, initialGive, parentId, onClose, on
                   <CardImage src={i.image} alt={i.name} class="thumb" />
                   <div class="owned-info">
                     <div class="strong">{i.name}{i.quantity > 1 ? ` ×${i.quantity}` : ""}</div>
-                    <div class="muted small">{flag(i.lang)} {i.number_label} · {i.set_name}</div>
+                    <div class="muted small">{flag(i.lang)} {i.number_label} · {i.set_name} · {copyLabel(i)}</div>
                   </div>
                   <span class="pick-dot">{chosen[i.id] ? "✓" : "+"}</span>
                 </button>
@@ -395,7 +398,7 @@ export function TradeSheet({ trade, onClose, onChanged }: { trade: Trade; onClos
       <CardImage src={c.image} alt={c.name} class="thumb" />
       <div class="owned-info">
         <div class="strong">{c.name}{c.quantity > 1 ? ` ×${c.quantity}` : ""}</div>
-        <div class="muted small">{flag(c.lang)} {c.number_label} · {c.set_name}</div>
+        <div class="muted small">{flag(c.lang)} {c.number_label} · {c.set_name} · {copyLabel(c)}</div>
       </div>
       <span class="small">{c.total !== null ? price(c.total) : "—"}</span>
     </button>

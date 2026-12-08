@@ -339,7 +339,7 @@ def test_market_price(pricing, variant, expected):
 
 
 def test_collection_totals_skip_unpriced_cards():
-    items = [CollectionItem(unit_price=2.5, quantity=3), CollectionItem(unit_price=None, quantity=4),
-             CollectionItem(unit_price=0.1, quantity=1)]
+    items = [CollectionItem(card_id=f"x-{n}", catalog_lang="en", variant="normal", lang="it", unit_price=p, quantity=q)
+             for n, (p, q) in enumerate([(2.5, 3), (None, 4), (0.1, 1)])]
     assert collection_totals(items) == {"value": 7.6, "cards": 8, "unique": 3, "unpriced": 1}
     assert collection_totals([]) == {"value": 0, "cards": 0, "unique": 0, "unpriced": 0}

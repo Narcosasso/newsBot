@@ -191,11 +191,12 @@ class Collection(Base):
 
 
 class CollectionItem(Base):
-    """Una carta posseduta: stessa carta, variante e lingua di stampa = una riga con la quantità."""
+    """Una carta posseduta. Una riga per copia "uguale": stessa carta, variante, lingua di stampa, condizione e
+    gradazione (casa e voto), con la quantità. Una copia raw e una PSA 10 della stessa carta sono due righe."""
 
     __tablename__ = "collection_items"
-    __table_args__ = (UniqueConstraint("collection_id", "catalog_lang", "card_id", "variant", "lang",
-                                       name="uq_item_card_variant_lang"),)
+    __table_args__ = (UniqueConstraint("collection_id", "catalog_lang", "card_id", "variant", "lang", "condition",
+                                       "grading_company", "grade", name="uq_item_copy"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     collection_id: Mapped[int] = mapped_column(ForeignKey("collections.id"), index=True)
@@ -226,8 +227,10 @@ class CollectionItem(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Dettagli della copia posseduta (tutti facoltativi tranne la condizione, NM se non indicata).
     condition: Mapped[str] = mapped_column(String(4), default="NM", server_default="NM")  # MT NM EX GD LP PL PO
-    grading_company: Mapped[str | None] = mapped_column(String(16))  # PSA, BGS, CGC...; None = non gradata
-    grade: Mapped[str | None] = mapped_column(String(8))             # "10", "9.5"
+    # Vuoti (non NULL) per le carte non gradate: così il vincolo unico vale anche per loro (NULL sarebbero tutti
+    # diversi fra loro, in Postgres e in SQLite).
+    grading_company: Mapped[str] = mapped_column(String(16), default="", server_default="")  # PSA, BGS, CGC...
+    grade: Mapped[str] = mapped_column(String(8), default="", server_default="")             # "10", "9.5"
     purchase_price: Mapped[float | None] = mapped_column(Float)      # prezzo pagato per una copia, in euro
     purchase_date: Mapped[date | None] = mapped_column(Date)
 
@@ -399,6 +402,10 @@ class TradeItem(Base):
     number_label: Mapped[str | None] = mapped_column(String(32))
     image: Mapped[str | None] = mapped_column(String(300))
     unit_price: Mapped[float | None] = mapped_column(Float)
+    # Quale copia: una PSA 10 scambiata arriva come PSA 10, non come carta raw.
+    condition: Mapped[str] = mapped_column(String(4), default="NM", server_default="NM")
+    grading_company: Mapped[str] = mapped_column(String(16), default="", server_default="")
+    grade: Mapped[str] = mapped_column(String(8), default="", server_default="")
 
     trade: Mapped[Trade] = relationship(back_populates="items")
 

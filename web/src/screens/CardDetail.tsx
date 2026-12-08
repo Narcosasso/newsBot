@@ -438,6 +438,9 @@ function OwnedPanel({ detail, onChanged }: {
   const [variant, setVariant] = useState(detail.variants[0]?.variant ?? "normal");
   const [lang, setLang] = useState(defaultLang);
   const [qty, setQty] = useState(1);
+  const [cond, setCond] = useState("NM");
+  const [company, setCompany] = useState("");
+  const [grade, setGrade] = useState("10");
   const [cols, setCols] = useState<CollectionSummary[]>([]);
   const [colId, setColId] = useState<number | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -469,12 +472,17 @@ function OwnedPanel({ detail, onChanged }: {
 
   const change = (o: OwnedItem, quantity: number) =>
     save({ collection_id: o.collection_id, card_id: o.card_id, catalog_lang: o.catalog_lang, variant: o.variant,
-      lang: o.lang, quantity }, quantity ? "Quantità aggiornata" : "Tolta dalla collezione");
+      lang: o.lang, quantity, condition: o.condition, grading_company: o.grading_company, grade: o.grade },
+    quantity ? "Quantità aggiornata" : "Tolta dalla collezione");
 
   const add = () => {
-    const existing = owned.find((o) => o.variant === variant && o.lang === lang && (!colId || o.collection_id === colId));
+    // Stessa copia (variante, lingua, condizione, gradazione) già in collezione: si somma a quella riga.
+    const existing = owned.find((o) => o.variant === variant && o.lang === lang && o.condition === cond
+      && (o.grading_company ?? "") === company && (company ? o.grade === grade : true)
+      && (!colId || o.collection_id === colId));
     save({ collection_id: colId, card_id: detail.id, catalog_lang: detail.catalog_lang, variant, lang,
-      quantity: (existing?.quantity ?? 0) + qty }, "✓ Aggiunta alla collezione");
+      quantity: (existing?.quantity ?? 0) + qty, condition: cond, grading_company: company || null,
+      grade: company ? grade : null }, "✓ Aggiunta alla collezione");
   };
 
   const confirmMatch = async (o: OwnedItem) => {
@@ -525,9 +533,9 @@ function OwnedPanel({ detail, onChanged }: {
             <span>{o.quantity}</span>
             <button onClick={() => change(o, o.quantity + 1)} disabled={busy} aria-label="Una in più"><Icon name="plus" size={16} /></button>
           </div>
-          {editing === o.id && <DetailsForm item={o} onCancel={() => setEditing(null)} onSaved={(item) => {
+          {editing === o.id && <DetailsForm item={o} onCancel={() => setEditing(null)} onSaved={(all) => {
             setEditing(null);
-            onChanged(owned.map((x) => (x.id === item.id ? { ...x, ...item } : x)), "Dettagli salvati");
+            onChanged(all, "Dettagli salvati");
           }} />}
         </div>
       ))}
@@ -546,6 +554,25 @@ function OwnedPanel({ detail, onChanged }: {
             {ADD_LANGS.map((l) => (
               <button class={`chip ${lang === l.code ? "on" : ""}`} onClick={() => setLang(l.code)}>{l.flag} {l.label}</button>
             ))}
+          </div>
+          <div class="details-form">
+            <div class="two">
+              <label>Condizione
+                <select class="input" value={cond} onChange={(e) => setCond((e.target as HTMLSelectElement).value)}>
+                  {CONDITIONS.map((c) => <option value={c.code}>{c.code} · {c.label}</option>)}
+                </select>
+              </label>
+              <label>Gradazione
+                <select class="input" value={company ? `${company} ${grade}` : ""} onChange={(e) => {
+                  const [c, g] = (e.target as HTMLSelectElement).value.split(" ");
+                  setCompany(c ?? "");
+                  if (g) setGrade(g);
+                }}>
+                  <option value="">Non gradata</option>
+                  {GRADERS.flatMap((c) => GRADES.map((g) => <option value={`${c} ${g}`}>{c} {g.replace(".", ",")}</option>))}
+                </select>
+              </label>
+            </div>
           </div>
           {cols.length > 1 && (
             <select class="input" value={colId} onChange={(e) => setColId(Number((e.target as HTMLSelectElement).value))}>
@@ -570,13 +597,14 @@ function OwnedPanel({ detail, onChanged }: {
 
 /** Condizione, gradazione e acquisto di una copia posseduta. */
 function DetailsForm({ item, onSaved, onCancel }: {
-  item: OwnedItem; onSaved: (item: OwnedItem) => void; onCancel: () => void;
+  item: OwnedItem; onSaved: (owned: OwnedItem[]) => void; onCancel: () => void;
 }) {
   const [condition, setCondition] = useState(item.condition || "NM");
   const [company, setCompany] = useState(item.grading_company ?? "");
   const [grade, setGrade] = useState(item.grade ?? "10");
   const [paid, setPaid] = useState(item.purchase_price !== null ? String(item.purchase_price).replace(".", ",") : "");
   const [when, setWhen] = useState(item.purchase_date ?? "");
+  const [copies, setCopies] = useState(item.quantity);   // < quantità: solo quelle copie passano in una riga a parte
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -591,8 +619,8 @@ function DetailsForm({ item, onSaved, onCancel }: {
     setError(null);
     try {
       const r = await api.setDetails(item.id, { condition, grading_company: company || null, grade: company ? grade : null,
-        purchase_price: amount, purchase_date: when || null });
-      onSaved({ ...item, ...r.item });
+        purchase_price: amount, purchase_date: when || null, ...(copies < item.quantity ? { copies } : {}) });
+      onSaved(r.owned);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -630,6 +658,16 @@ function DetailsForm({ item, onSaved, onCancel }: {
             onInput={(e) => setWhen((e.target as HTMLInputElement).value)} />
         </label>
       </div>
+      {item.quantity > 1 && (
+        <label>Vale per
+          <select class="input" value={copies} onChange={(e) => setCopies(Number((e.target as HTMLSelectElement).value))}>
+            <option value={item.quantity}>Tutte le {item.quantity} copie</option>
+            {Array.from({ length: item.quantity - 1 }, (_, n) => n + 1).map((n) => (
+              <option value={n}>{n === 1 ? "Solo 1 copia" : `Solo ${n} copie`} (in una riga a parte)</option>
+            ))}
+          </select>
+        </label>
+      )}
       {error && <p class="error">{error}</p>}
       <div class="row gap">
         <button class="btn primary grow" onClick={save} disabled={busy}>{busy ? "Salvo…" : "Salva"}</button>

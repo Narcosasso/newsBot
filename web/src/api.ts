@@ -235,7 +235,8 @@ export type Friend = { id: number; name: string; cards: number; unique: number; 
 export type FriendItem = CollectionItem & { i_have?: boolean; i_want?: boolean };
 export type TradeCard = { id: number; card_id: string; catalog_lang: string; name: string; set_name: string | null;
   number_label: string | null; image: string | null; variant: string; lang: string; quantity: number;
-  unit_price: number | null; total: number | null };
+  unit_price: number | null; total: number | null; condition?: string; grading_company?: string | null;
+  grade?: string | null };
 export type Trade = {
   id: number; status: "proposed" | "accepted" | "rejected" | "cancelled" | "countered" | "completed" | "undone";
   role: "proposer" | "recipient"; other: { id: number; name: string }; message: string | null; parent_id: number | null;
@@ -410,12 +411,13 @@ const makeApi = (req: Req) => ({
   checklistImport: (body: { text: string; wish: boolean; own: boolean; lang: string; collection_id?: number }) =>
     req<ChecklistResult>("/api/collections/checklist", { method: "POST", ...json(body) }),
   setItem: (body: { collection_id?: number; card_id: string; catalog_lang: string; variant: string; lang: string;
-    quantity: number; wishlist?: boolean }) =>
+    quantity: number; wishlist?: boolean; condition?: string; grading_company?: string | null; grade?: string | null }) =>
     req<{ item: CollectionItem | null; owned: OwnedItem[] }>("/api/collection-items", { method: "PUT", ...json(body) }),
   confirmItem: (id: number) => req<{ ok: boolean }>(`/api/collection-items/${id}/confirm`, { method: "POST" }),
   deleteItem: (id: number) => req<{ ok: boolean }>(`/api/collection-items/${id}`, { method: "DELETE" }),
-  setDetails: (id: number, body: ItemDetails) =>
-    req<{ item: CollectionItem }>(`/api/collection-items/${id}/details`, { method: "PATCH", ...json(body) }),
+  /** copies < quantità: solo quelle copie prendono i nuovi dettagli, in una riga a parte. */
+  setDetails: (id: number, body: ItemDetails & { copies?: number }) =>
+    req<{ item: CollectionItem; owned: OwnedItem[] }>(`/api/collection-items/${id}/details`, { method: "PATCH", ...json(body) }),
   /** La tua foto per la carta: un file (già ridotto) oppure un URL https. */
   setCustomImage: (lang: string, id: string, photo: Blob | string) =>
     req<{ image: string }>(`/api/custom-images/${lang}/${encodeURIComponent(id)}`, typeof photo === "string"

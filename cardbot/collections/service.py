@@ -65,18 +65,29 @@ def get_or_create_collection(session: Session, user: User, name: str) -> Collect
     return c
 
 
+def find_copy(session: Session, collection_id: int, *, card_id: str, catalog_lang: str, variant: str, lang: str,
+              condition: str = "NM", grading_company: str = "", grade: str = "") -> CollectionItem | None:
+    """La riga di quella copia nella collezione (None se non c'è)."""
+    return (session.query(CollectionItem)
+            .filter_by(collection_id=collection_id, catalog_lang=catalog_lang, card_id=card_id, variant=variant,
+                       lang=lang, condition=condition, grading_company=grading_company or "", grade=grade or "")
+            .one_or_none())
+
+
 def upsert_item(session: Session, collection: Collection, *, card_id: str, catalog_lang: str, variant: str,
                 lang: str, quantity: int, name: str, set_id: str | None = None, set_name: str | None = None,
                 variant_label: str | None = None, needs_review: bool = False, source: str = "app",
-                add: bool = False, image: str | None = None) -> CollectionItem:
-    """Crea o aggiorna la riga (stessa carta, variante e lingua). add=True somma la quantità invece di sostituirla."""
-    item = (session.query(CollectionItem)
-            .filter_by(collection_id=collection.id, catalog_lang=catalog_lang, card_id=card_id, variant=variant,
-                       lang=lang).one_or_none())
+                add: bool = False, image: str | None = None, condition: str = "NM", grading_company: str = "",
+                grade: str = "") -> CollectionItem:
+    """Crea o aggiorna la riga della copia (stessa carta, variante, lingua, condizione e gradazione).
+    add=True somma la quantità invece di sostituirla."""
+    item = find_copy(session, collection.id, card_id=card_id, catalog_lang=catalog_lang, variant=variant, lang=lang,
+                     condition=condition, grading_company=grading_company, grade=grade)
     if item is None:
         item = CollectionItem(collection_id=collection.id, card_id=card_id, catalog_lang=catalog_lang,
                               variant=variant, lang=lang, quantity=0, name=name, set_id=set_id, set_name=set_name,
-                              shared_product=True, needs_review=needs_review, source=source)
+                              shared_product=True, needs_review=needs_review, source=source, condition=condition,
+                              grading_company=grading_company, grade=grade)
         session.add(item)
     item.quantity = (item.quantity or 0) + quantity if add else quantity
     item.variant_label = variant_label or item.variant_label
@@ -227,7 +238,8 @@ def collection_totals(items: list[CollectionItem]) -> dict[str, Any]:
     return {
         "value": round(sum(i.unit_price * i.quantity for i in priced), 2),
         "cards": sum(i.quantity for i in items),
-        "unique": len(items),
+        # Carte diverse: la stessa carta in più condizioni o gradazioni conta una volta (come prima della 0009).
+        "unique": len({(i.catalog_lang, i.card_id, i.variant, i.lang) for i in items}),
         "unpriced": sum(1 for i in items if i.unit_price is None),
     }
 

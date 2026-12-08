@@ -7,7 +7,7 @@ tutto com'era.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -18,7 +18,11 @@ from cardbot.db import Collection, CollectionItem, Trade, TradeItem, User, utcno
 
 UNDO_DAYS = 14
 ITEM_FIELDS = ("card_id", "catalog_lang", "variant", "variant_label", "lang", "name", "set_id", "set_name",
-               "number_label", "image", "rarity", "id_product", "shared_product", "unit_price", "dex_ids")
+               "number_label", "image", "rarity", "id_product", "shared_product", "unit_price", "dex_ids",
+               "condition", "grading_company", "grade")
+COPY_KEY = ("catalog_lang", "card_id", "variant", "lang", "condition", "grading_company", "grade")
+# Restano a chi aveva la carta (non passano a chi la riceve), ma tornano con l'annullamento dello scambio.
+PRIVATE_FIELDS = ("purchase_price", "purchase_date")
 
 
 class TradeError(ValueError):
@@ -50,7 +54,8 @@ def create_trade(session: Session, proposer: User, recipient_id: int, give: list
                 raise TradeError(f"{item.name}: ce ne sono solo {item.quantity}.")
             trade.items.append(TradeItem(from_user_id=owner_id, source_item_id=item.id, quantity=qty,
                                          **{k: getattr(item, k) for k in ("card_id", "catalog_lang", "variant",
-                                            "lang", "name", "set_name", "number_label", "image", "unit_price")}))
+                                            "lang", "name", "set_name", "number_label", "image", "unit_price",
+                                            "condition", "grading_company", "grade")}))
     if parent_id is not None:
         parent = session.get(Trade, parent_id)
         if parent is None or parent.status != "proposed" or parent.recipient_id != proposer.id:
@@ -116,7 +121,8 @@ def _find_source(session: Session, ti: TradeItem) -> CollectionItem | None:
     return (session.query(CollectionItem).join(Collection)
             .filter(Collection.user_id == ti.from_user_id, Collection.kind == "collection",
                     CollectionItem.card_id == ti.card_id, CollectionItem.catalog_lang == ti.catalog_lang,
-                    CollectionItem.variant == ti.variant).first())
+                    CollectionItem.variant == ti.variant, CollectionItem.condition == ti.condition,
+                    CollectionItem.grading_company == ti.grading_company, CollectionItem.grade == ti.grade).first())
 
 
 def _check_still_available(session: Session, trade: Trade) -> None:
@@ -143,16 +149,17 @@ def _move_cards(session: Session, trade: Trade) -> list[dict[str, Any]]:
         to_user = trade.recipient_id if ti.from_user_id == trade.proposer_id else trade.proposer_id
         src = _find_source(session, ti)
         data = {k: getattr(src, k) for k in ITEM_FIELDS}
+        private = {"purchase_price": src.purchase_price,
+                   "purchase_date": src.purchase_date.isoformat() if src.purchase_date else None}
         src.quantity -= ti.quantity
         moves.append({"op": "remove", "collection_id": src.collection_id, "qty": ti.quantity, "item": data,
-                      "deleted": src.quantity <= 0, "item_id": src.id})
+                      "private": private, "deleted": src.quantity <= 0, "item_id": src.id})
         touched.add(src.collection_id)
         if src.quantity <= 0:
             session.delete(src)
         dest = _default_collection(session, to_user)
         existing = (session.query(CollectionItem)
-                    .filter_by(collection_id=dest.id, catalog_lang=ti.catalog_lang, card_id=ti.card_id,
-                               variant=ti.variant, lang=ti.lang).one_or_none())
+                    .filter_by(collection_id=dest.id, **{k: data[k] for k in COPY_KEY}).one_or_none())
         if existing is None:
             existing = CollectionItem(collection_id=dest.id, quantity=0, needs_review=False, source="scambio",
                                       **data)
@@ -192,13 +199,16 @@ def _undo_moves(session: Session, moves: list[dict[str, Any]]) -> None:
         else:  # remove / unwish: la carta torna dove era
             data = dict(m["item"])
             target = data.pop("target_price", None)
+            data = {"condition": "NM", "grading_company": "", "grade": ""} | data   # scambi fatti prima della 0009
             item = (session.query(CollectionItem)
-                    .filter_by(collection_id=m["collection_id"], catalog_lang=data["catalog_lang"],
-                               card_id=data["card_id"], variant=data["variant"], lang=data["lang"]).one_or_none())
+                    .filter_by(collection_id=m["collection_id"], **{k: data[k] for k in COPY_KEY}).one_or_none())
             if item is None:
                 item = CollectionItem(collection_id=m["collection_id"], quantity=0, needs_review=False,
                                       source="scambio", target_price=target, **data)
                 session.add(item)
+                private = m.get("private") or {}
+                item.purchase_price = private.get("purchase_price")
+                item.purchase_date = date.fromisoformat(private["purchase_date"]) if private.get("purchase_date") else None
             item.quantity += m["qty"]
         session.flush()
     for cid in touched:
@@ -213,6 +223,7 @@ def trade_json(trade: Trade, me: User, names: dict[int, str]) -> dict[str, Any]:
         return [{"id": i.id, "card_id": i.card_id, "catalog_lang": i.catalog_lang, "name": i.name,
                  "set_name": i.set_name, "number_label": i.number_label, "image": i.image, "variant": i.variant,
                  "lang": i.lang, "quantity": i.quantity, "unit_price": i.unit_price,
+                 "condition": i.condition, "grading_company": i.grading_company or None, "grade": i.grade or None,
                  "total": round(i.unit_price * i.quantity, 2) if i.unit_price is not None else None}
                 for i in trade.items if i.from_user_id == uid]
 

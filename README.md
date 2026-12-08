@@ -167,7 +167,11 @@ Cosa fa oggi (fase 1):
 - **Condizione, gradazione e acquisto**: nella scheda carta, *Nella tua collezione* → *Condizione e acquisto*.
   Condizione come su Cardmarket (MT, NM, EX, GD, LP, PL, PO; NM se non indicata), casa di gradazione (PSA, BGS,
   CGC, SGC, ACE, TAG, PCA) e voto da 1 a 10 con il mezzo punto, prezzo pagato per copia e data. Il prezzo di
-  mercato resta quello della carta non gradata, e la scheda lo dice. Gli amici non vedono mai quanto hai pagato;
+  mercato resta quello della carta non gradata, e la scheda lo dice. Gli amici non vedono mai quanto hai pagato.
+  Ogni copia diversa è una riga a parte: la stessa carta raw NM, EX e PSA 10 sono tre righe, ognuna con la sua
+  quantità e il suo prezzo pagato. Aggiungendo una carta scegli anche condizione e gradazione; nei dettagli di una
+  riga con più copie puoi cambiare *solo alcune copie* (es. ne hai 3 e ne fai gradare 1), che passano in una riga
+  nuova. Negli scambi passa proprio la copia scelta (una PSA 10 arriva come PSA 10, senza il prezzo pagato);
 - **Guadagno sulla spesa**: sotto il valore della collezione, «Spesa X € per N carte» e il guadagno o la perdita;
   il confronto usa solo le carte che hanno sia il prezzo pagato sia un prezzo di mercato oggi;
 - **Grafico del valore**: mostra le carte che hai **oggi** ai prezzi di ogni giorno dello storico, così una carta
@@ -627,3 +631,7 @@ La migrazione `0008` (dicembre 2026) aggiunge solo colonne e una tabella: condiz
 collezione), gradazione, prezzo e data d'acquisto su `collection_items`, e `custom_images` per le tue foto.
 `tests/test_fase2.py` parte da un database allo schema `0007` con carte vere, lo aggiorna e controlla che
 collezione, quantità, foto e valori si leggano come prima; poi torna indietro senza perdere righe.
+
+La `0009` mette condizione, casa e voto nel vincolo unico (una riga per copia; casa e voto vuoti, non NULL, per
+le carte non gradate) e li aggiunge alle carte degli scambi. `tests/test_copies.py` la prova avanti e indietro:
+tornando alla `0008` le copie della stessa carta si fondono in una riga con la quantità sommata.
