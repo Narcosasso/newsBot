@@ -23,6 +23,7 @@ from cardbot.push import PushSender
 from cardbot.recognition.matcher import CardMatcher
 from cardbot.recognition.quota import QuotaReader
 from cardbot.logs import setup_logging
+from cardbot.prices import ct_images
 from cardbot.recognition.readers import make_reader
 from cardbot.schema import SchemaCheck
 from cardbot.whatsapp.client import WhatsAppClient
@@ -90,6 +91,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     def get() -> Container:
         if "c" not in state:
             state["c"] = container or build_container(get_settings())
+            ct_images.index.bind(state["c"].sessions)   # foto CardTrader salvate, nella catena delle foto
         return state["c"]
 
     # Su Cloud Run i percorsi che finiscono con "z" (es. /healthz) sono riservati da Google: si usa /health.

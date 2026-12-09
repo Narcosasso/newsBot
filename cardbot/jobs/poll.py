@@ -181,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
 
     s = get_settings()
     sessions = make_session_factory(make_engine(s.database_url))
+    from cardbot.prices import ct_images
+    ct_images.index.bind(sessions)   # foto CardTrader salvate, nella catena delle foto
 
     report = asyncio.run(run_poll(
         sessions, CardmarketPriceGuide(s.cardmarket_price_guide_url),

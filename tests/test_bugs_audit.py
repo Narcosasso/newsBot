@@ -91,11 +91,14 @@ async def test_b1_missing_photos_are_searched_again(make_client, monkeypatch):
 def test_b1_missing_photo_report_counts_each_card_once():
     from cardbot.jobs.images import report
 
-    rows = [CollectionItem(catalog_lang="en", card_id="mep-105", name="Mew", set_name="MEP", number_label="105"),
-            CollectionItem(catalog_lang="en", card_id="mep-105", name="Mew", set_name="MEP", number_label="105"),
-            CollectionItem(catalog_lang="ja", card_id="M5-050", name="カラマネロ", set_name="アビスアイ")]
+    rows = [(CollectionItem(catalog_lang="en", card_id="mep-105", name="Mew", set_name="MEP", number_label="105"),
+             "collection"),
+            (CollectionItem(catalog_lang="en", card_id="mep-105", name="Mew", set_name="MEP", number_label="105"),
+             "collection"),
+            (CollectionItem(catalog_lang="ja", card_id="M5-050", name="カラマネロ", set_name="アビスアイ"), "wishlist")]
     text = report(rows)
-    assert text.splitlines()[0] == "Carte senza foto: 2 (3 righe di collezione)"
+    assert text.splitlines()[0] == "Carte senza foto: 2 (3 righe)"
+    assert "In collezione: 1" in text and "Nei desideri: 1" in text
     assert "Per espansione: MEP 1, アビスアイ 1" in text
 
 

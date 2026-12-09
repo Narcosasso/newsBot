@@ -9,6 +9,8 @@ from urllib.parse import quote_plus
 from cardbot import images
 from cardbot.catalog.base import Catalog
 from cardbot.langs import NAMES_IT, flag
+from cardbot.prices import ct_images
+from cardbot.prices.ct_images import product_ids
 from cardbot.prices.fx import FxRates
 from cardbot.prices.models import CardmarketQuote, LangQuote, TCGplayerQuote
 from cardbot.prices.service import PriceService, tcgplayer_id
@@ -70,8 +72,9 @@ def marketplaces(card: dict[str, Any], en_card: dict[str, Any] | None, variant: 
 
 async def card_image(catalog: Catalog, lang: str, card: dict[str, Any]) -> str | None:
     """Immagine della carta. Catena: TCGdex nella sua lingua, TCGdex nella lingua "sorella" (inglese <-> italiano
-    per le internazionali, giapponese per le cinesi), Scrydex, pokemontcg.io (solo internazionali), poi nulla
-    (l'app mostra il segnaposto). La foto personale dell'utente ha la precedenza ed è applicata dall'API."""
+    per le internazionali, giapponese per le cinesi), Scrydex, pokemontcg.io (solo internazionali), CardTrader
+    (foto scaricata e servita da noi), poi nulla (l'app mostra il segnaposto). La foto personale dell'utente ha la
+    precedenza ed è applicata dall'API."""
     if card.get("image"):
         return card["image"]
     fallback = {ZH: "ja", "en": "it", "ja": None}.get(lang, "en")
@@ -79,11 +82,15 @@ async def card_image(catalog: Catalog, lang: str, card: dict[str, Any]) -> str |
     if (other or {}).get("image"):
         return other["image"]
     scrydex = await images.resolver.card(card["id"], lang)  # Scrydex (verificata)
-    if scrydex or lang in ("ja", ZH):
+    if scrydex:
         return scrydex
-    total = ((card.get("set") or {}).get("cardCount") or {}).get("official")
-    return await images.resolver.pokemontcg(card["id"], (other or {}).get("name") if lang != "en" and other
-                                            else card.get("name", ""), card.get("localId", ""), total)
+    if lang not in ("ja", ZH):
+        total = ((card.get("set") or {}).get("cardCount") or {}).get("official")
+        ptcg = await images.resolver.pokemontcg(card["id"], (other or {}).get("name") if lang != "en" and other
+                                                else card.get("name", ""), card.get("localId", ""), total)
+        if ptcg:
+            return ptcg
+    return ct_images.index.url_for(product_ids(card) + product_ids(other or {}))
 
 
 async def card_detail(catalog: Catalog, prices: PriceService, lang: str, card_id: str) -> dict[str, Any] | None:

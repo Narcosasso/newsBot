@@ -62,8 +62,10 @@ def blueprint_rows(expansion_id: int, blueprints: list[dict]) -> list[CtBlueprin
             if not isinstance(pid, int) or (bp["id"], pid) in seen:
                 continue
             seen.add((bp["id"], pid))
+            image = bp.get("image_url") or ((bp.get("image") or {}).get("url"))
             rows.append(CtBlueprint(blueprint_id=bp["id"], expansion_id=expansion_id, id_product=pid,
-                                    name=(bp.get("name") or "")[:200], number=(str(number)[:32] if number else None)))
+                                    name=(bp.get("name") or "")[:200], number=(str(number)[:32] if number else None),
+                                    image_url=image[:300] if isinstance(image, str) else None))
     return rows
 
 
