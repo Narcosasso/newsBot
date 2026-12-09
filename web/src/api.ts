@@ -22,6 +22,8 @@ export type SetDetail = {
   id: string; catalog_lang: string; name: string; logo: string | null; symbol: string | null; serie: string | null;
   code: string; release_date: string | null; total: number; official: number | null; owned_unique: number;
   owned_cards: number; owned_value: number; cards: CardSummary[];
+  /** Set del catalogo uniti in uno solo (es. 30th Celebration + Classic Collection): una sezione ciascuno. */
+  sections?: { id: string; name: string; total: number }[];
 };
 export type Pokedex = { pokemon: [number, string, number, number][]; owned_species: number; total: number; pending: number };
 

@@ -26,6 +26,45 @@ CATALOGS = {"en": "en", "ja": "ja", "zh": ZH, ZH: ZH}
 HIDDEN_SERIES = {"tcgp"}  # Pokémon TCG Pocket: solo digitale
 SERIES_FRESH = timedelta(hours=26)   # il job la rifà ogni notte; più vecchia si riaggiorna in sottofondo
 
+# Set del catalogo mostrati come uno solo in Espansioni (solo presentazione: le carte restano nei loro set, con i
+# loro id, prezzi, mappa CardTrader, collezioni e desideri). Il primo è il set principale, gli altri diventano
+# sezioni dentro di lui. 30th Celebration: 161 carte + 30 Classic Collection = 191 (anche Cardmarket le ha in
+# un'unica espansione da 191). Le 8 Energie base foil non sono in nessuna fonte (TCGdex, pokemontcg.io, Cardmarket).
+SET_GROUPS: dict[str, dict[str, list[tuple[str, str | None]]]] = {
+    "en": {"30th": [("30th", None), ("30th-c", "Classic Collection")]},
+}
+
+
+def group_of(cl: str, set_id: str) -> tuple[str, list[tuple[str, str | None]]] | None:
+    """(set principale, membri) del gruppo che contiene il set, se ne fa parte."""
+    for parent, members in SET_GROUPS.get(cl, {}).items():
+        if any(m == set_id for m, _ in members):
+            return parent, members
+    return None
+
+
+def merge_groups(series: list[dict[str, Any]], cl: str) -> list[dict[str, Any]]:
+    """Elenco delle espansioni con i gruppi uniti: il principale somma i totali, gli altri membri spariscono."""
+    groups = SET_GROUPS.get(cl, {})
+    if not groups:
+        return series
+    by_id = {x["id"]: x for s in series for x in s["sets"]}
+    hidden = {m for members in groups.values() for m, _ in members[1:]}
+    out = []
+    for s in series:
+        sets = []
+        for x in s["sets"]:
+            if x["id"] in hidden and x["id"] not in groups:
+                continue
+            if x["id"] in groups:
+                parts = [by_id[m] for m, _ in groups[x["id"]] if m in by_id]
+                x = {**x, "total": sum(p.get("total") or p.get("official") or 0 for p in parts) or x.get("total"),
+                     "members": [p["id"] for p in parts]}
+            sets.append(x)
+        if sets:
+            out.append({**s, "sets": sets})
+    return out
+
 
 async def build_series(catalog: Catalog, cl: str) -> list[dict[str, Any]]:
     """Serie con i loro set (solo dati del catalogo, senza le carte possedute): una richiesta per serie."""
@@ -140,34 +179,48 @@ def add_browse_routes(router: APIRouter, current_user: Callable, db: Callable, c
         owned: dict[str, set[str]] = defaultdict(set)
         for i in owned_items(session, user):
             if i.catalog_lang == cl and i.set_id:
-                owned[i.set_id].add(i.card_id)
-        out = [{**s, "sets": [{**x, "owned": len(owned.get(x["id"], ()))} for x in s["sets"]]} for s in series]
+                group = group_of(cl, i.set_id)
+                owned[group[0] if group else i.set_id].add(i.card_id)
+        out = [{**s, "sets": [{**x, "owned": len(owned.get(x["id"], ()))} for x in s["sets"]]}
+               for s in merge_groups(series, cl)]
         return {"series": out, "owned_sets": sum(1 for v in owned.values() if v)}
 
     @router.get("/sets/{lang}/{set_id}")
     async def get_set(lang: str, set_id: str, user: User = Depends(current_user), session: Session = Depends(db),
                       c=Depends(container)) -> dict[str, Any]:
         cl = CATALOGS.get(lang, lang)
-        detail = await c.catalog.get_set(cl, set_id)
+        group = group_of(cl, set_id)
+        members = group[1] if group else [(set_id, None)]
+        if group:
+            set_id = group[0]   # anche un vecchio link al set secondario apre il gruppo intero
+        details = await asyncio.gather(*(c.catalog.get_set(cl, m) for m, _ in members))
+        detail = details[0]
         if detail is None:
             raise HTTPException(404, "Espansione non trovata")
-        mine = [i for i in owned_items(session, user) if i.catalog_lang == cl and i.set_id == set_id]
+        parts = [(m, label, d) for (m, label), d in zip(members, details) if d is not None]
+        ids = {m for m, _, _ in parts}
+        mine = [i for i in owned_items(session, user) if i.catalog_lang == cl and i.set_id in ids]
         qty: dict[str, int] = defaultdict(int)
         for i in mine:
             qty[i.card_id] += i.quantity
-        cards = await fill_missing_images(c.catalog, [summary(x, cl, detail) for x in detail.get("cards") or []])
+        cards = await fill_missing_images(
+            c.catalog, [summary(x, cl, d) for _, _, d in parts for x in d.get("cards") or []])
         for card in cards:
             card["owned"] = qty.get(card["id"], 0)
         apply_custom(session, user.id, cards, id_key="id")
         count = detail.get("cardCount") or {}
+        sections = [{"id": m, "name": label or d.get("name") or m, "total": len(d.get("cards") or [])}
+                    for m, label, d in parts]
         return {
             "id": detail["id"], "catalog_lang": cl, "name": detail.get("name"),
             "logo": _logo(detail.get("logo")) or images.logo_url(detail["id"], cl),
             "symbol": _logo(detail.get("symbol")), "serie": (detail.get("serie") or {}).get("name"),
             "code": (detail.get("abbreviation") or {}).get("official") or detail["id"],
-            "release_date": detail.get("releaseDate"), "total": count.get("total") or len(cards),
+            "release_date": detail.get("releaseDate"),
+            "total": len(cards) if len(parts) > 1 else count.get("total") or len(cards),
             "official": count.get("official"), "owned_unique": len(qty), "owned_cards": sum(qty.values()),
             "owned_value": round(sum((i.unit_price or 0) * i.quantity for i in mine), 2), "cards": cards,
+            "sections": sections if len(sections) > 1 else [],
         }
 
     @router.get("/pokedex")
