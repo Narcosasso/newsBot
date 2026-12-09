@@ -1,0 +1,32 @@
+[
+ {
+  "id": 2310,
+  "game_id": 5,
+  "code": "c25",
+  "name": "Celebrations"
+ },
+ {
+  "id": 4678,
+  "game_id": 5,
+  "code": "m6a",
+  "name": "30th Celebration JP"
+ },
+ {
+  "id": 4679,
+  "game_id": 5,
+  "code": "30c",
+  "name": "30th Celebration"
+ },
+ {
+  "id": 4680,
+  "game_id": 5,
+  "code": "30thc",
+  "name": "30th Celebration Simplified Chinese"
+ },
+ {
+  "id": 1,
+  "game_id": 1,
+  "code": "gnt",
+  "name": "Game Night"
+ }
+]

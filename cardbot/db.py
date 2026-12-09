@@ -410,6 +410,59 @@ class TradeItem(Base):
     trade: Mapped[Trade] = relationship(back_populates="items")
 
 
+class CtExpansion(Base):
+    """Espansione Pokémon su CardTrader, con l'ultima esportazione dei suoi blueprint."""
+
+    __tablename__ = "ct_expansions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)  # id CardTrader
+    code: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(200))
+    blueprints: Mapped[int] = mapped_column(Integer, default=0)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CtBlueprint(Base):
+    """Carta CardTrader (blueprint) collegata al prodotto Cardmarket tramite i suoi card_market_ids.
+
+    Una riga per coppia (blueprint, prodotto Cardmarket): di solito una per blueprint.
+    """
+
+    __tablename__ = "ct_blueprints"
+    __table_args__ = (UniqueConstraint("blueprint_id", "id_product", name="uq_ct_blueprint_product"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    blueprint_id: Mapped[int] = mapped_column(Integer, index=True)
+    expansion_id: Mapped[int] = mapped_column(Integer, index=True)
+    id_product: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    number: Mapped[str | None] = mapped_column(String(32))
+
+
+class CtPrice(Base):
+    """Prezzi CardTrader di un blueprint per lingua, condizione, reverse e CardTrader Zero (sì/no).
+
+    period="6h": una riga per lettura (ogni 6 ore); dopo 7 giorni le letture di un giorno diventano una riga
+    period="day" (minimo del giorno, mediana delle mediane, offerte medie).
+    """
+
+    __tablename__ = "ct_prices"
+    __table_args__ = (UniqueConstraint("blueprint_id", "lang", "condition", "reverse", "zero", "taken_at",
+                                       name="uq_ct_price_reading"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    blueprint_id: Mapped[int] = mapped_column(Integer, index=True)
+    lang: Mapped[str] = mapped_column(String(8))          # codice CardTrader: it, en, jp...
+    condition: Mapped[str] = mapped_column(String(4))     # MT NM SP MP PL PO (scala CardTrader)
+    reverse: Mapped[bool] = mapped_column(Boolean, default=False)
+    zero: Mapped[bool] = mapped_column(Boolean, default=False)   # venditori CardTrader Zero
+    period: Mapped[str] = mapped_column(String(4), default="6h")
+    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    low: Mapped[float] = mapped_column(Float)
+    median: Mapped[float] = mapped_column(Float)
+    offers: Mapped[int] = mapped_column(Integer)
+
+
 class JobState(Base):
     """Stato persistente dei job (es. ETag e versione dell'ultimo price guide elaborato)."""
 
