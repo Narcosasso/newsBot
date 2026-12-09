@@ -399,3 +399,41 @@ def test_history_api(make_client):
     assert client.post("/api/login", json={"pin": PIN}).status_code == 200
     d = client.get("/api/cardtrader/907697?lang=it&range=1S&metric=median&zero=true").json()
     assert d["available"] and d["current"]["value"] == 2.0 and d["range"] == "1S"
+
+
+# --- migrazione 0011: via le tabelle dell'analisi «Tengo o vendo?» ------------------------------------------------
+
+def test_migration_0011_drops_analysis_tables_and_keeps_collections(tmp_path):
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _alembic(url)
+    command.upgrade(cfg, "0010")
+    with create_engine(url).begin() as conn:
+        conn.execute(text("INSERT INTO users (id, wa_id, created_at) VALUES (1, '393330000000', '2026-11-01')"))
+        conn.execute(text("INSERT INTO collections (id, user_id, name, created_at) VALUES (1, 1, 'Mia', '2026-11-01')"))
+        conn.execute(text(
+            "INSERT INTO collection_items (id, collection_id, card_id, catalog_lang, variant, lang, quantity, name, "
+            "unit_price, shared_product, needs_review, added_at, condition, grading_company, grade) VALUES "
+            "(1, 1, '30th-090', 'en', 'holo', 'it', 2, 'Gengar ex', 1.5, 1, 0, '2026-11-02', 'NM', 'PSA', '10')"))
+        conn.execute(text("INSERT INTO product_info (id_product, id_expansion, name) VALUES (907697, 6400, 'Gengar ex')"))
+        conn.execute(text("INSERT INTO set_stats (id, id_expansion, day, cards, total_trend) "
+                          "VALUES (1, 6400, '2026-11-30', 120, 900.0)"))
+        conn.execute(text("INSERT INTO ct_prices (id, blueprint_id, lang, condition, reverse, zero, period, taken_at, "
+                          "low, median, offers) VALUES (1, 406751, 'it', 'NM', 0, 1, '6h', '2026-12-09', 1, 2, 3)"))
+
+    def tables():
+        with create_engine(url).connect() as conn:
+            return {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
+
+    command.upgrade(cfg, "head")
+    assert not tables() & {"product_info", "set_stats"}
+    sessions = make_session_factory(create_engine(url))
+    with sessions() as s:
+        item = s.query(CollectionItem).one()
+        assert (item.card_id, item.quantity, item.grading_company, item.grade, item.collection.name) == (
+            "30th-090", 2, "PSA", "10", "Mia")
+        assert s.query(CtPrice).one().median == 2
+    sessions.kw["bind"].dispose()
+    command.downgrade(cfg, "0010")
+    assert {"product_info", "set_stats"} <= tables()
+    with create_engine(url).connect() as conn:
+        assert conn.execute(text("SELECT card_id, quantity FROM collection_items")).all() == [("30th-090", 2)]
