@@ -452,7 +452,7 @@ class CtPrice(Base):
                                        name="uq_ct_price_reading"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    blueprint_id: Mapped[int] = mapped_column(Integer, index=True)
+    blueprint_id: Mapped[int] = mapped_column(Integer)   # indicizzato dal vincolo unico (prima colonna)
     lang: Mapped[str] = mapped_column(String(8))          # codice CardTrader: it, en, jp...
     condition: Mapped[str] = mapped_column(String(4))     # MT NM SP MP PL PO (scala CardTrader)
     reverse: Mapped[bool] = mapped_column(Boolean, default=False)

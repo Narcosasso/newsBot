@@ -44,6 +44,11 @@ nemmeno nei test).
   firmate, alterate, prima edizione e in valute diverse dall'euro.
 - **Storico**: una lettura ogni 6 ore (il job salta CardTrader se l'ultima lettura ha meno di 5 ore). Dopo 7 giorni le
   letture di un giorno diventano un solo valore: minimo dei minimi, mediana delle mediane, media del numero di offerte.
+  I valori giornalieri più vecchi di 400 giorni si cancellano (il grafico arriva a 1 anno): lo spazio occupato resta
+  limitato, circa 250 byte per riga con gli indici.
+- **Spazio e memoria**: si salvano solo le carte in collezione, nei desideri o seguite, non tutta l'espansione. La
+  risposta di un'espansione grande (es. Surging Sparks in italiano, 57.000 offerte) occupa circa 300 MB in memoria
+  mentre si legge: le espansioni si leggono una alla volta e il job, con 1 GiB, resta sotto i 450 MB.
 - **Limiti** (documentazione ufficiale): 200 richieste ogni 10 secondi in totale e 1 al secondo su
   `/marketplace/products`. Il client li rispetta entrambi e su 429 riprova dopo `Retry-After` o con attesa crescente
   (2, 4, 8… s, al massimo 60 s, 5 tentativi). Un errore di CardTrader non fa fallire il job.

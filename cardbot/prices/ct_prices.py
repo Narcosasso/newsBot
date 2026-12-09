@@ -29,6 +29,7 @@ ROME = ZoneInfo("Europe/Rome")
 STATE_KEY = "cardtrader_prices"
 MIN_INTERVAL = timedelta(hours=5)      # schedulato ogni 6 ore: un rilancio manuale non aggiunge letture
 KEEP_RAW = timedelta(days=7)
+KEEP_DAYS = timedelta(days=400)   # il grafico arriva a 1 anno: oltre, i valori giornalieri si cancellano
 
 CONDITIONS = {"Mint": "MT", "Near Mint": "NM", "Slightly Played": "SP", "Moderately Played": "MP",
               "Played": "PL", "Poor": "PO"}
@@ -103,6 +104,7 @@ class SnapshotReport:
     rows: int = 0
     blueprints: int = 0
     compacted: int = 0
+    pruned: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -139,12 +141,16 @@ async def take_snapshot(sessions: sessionmaker[Session], client: CardTraderClien
                 for (lg, cond, rev, zero), (low, median, n) in summarize(offers, lang).items():
                     rows.append(CtPrice(blueprint_id=bp, lang=lg, condition=cond, reverse=rev, zero=zero,
                                         period="6h", taken_at=now, low=low, median=median, offers=n))
+            # Le espansioni grandi (es. 57.000 offerte) pesano 300 MB in memoria: si libera la risposta prima di
+            # chiedere la successiva, così il picco resta quello di una sola espansione.
+            del products
             with sessions() as session:
                 session.add_all(rows)
                 session.commit()
             report.rows += len(rows)
     with sessions() as session:
         report.compacted = compact(session, now)
+        report.pruned = prune(session, now)
         state = session.get(JobState, STATE_KEY) or JobState(key=STATE_KEY, value={})
         state.value = {"last": now.isoformat()}
         session.merge(state)
@@ -156,6 +162,12 @@ async def take_snapshot(sessions: sessionmaker[Session], client: CardTraderClien
 
 def _day_start_utc(day: date) -> datetime:
     return datetime.combine(day, time(0, 0), ROME).astimezone(UTC)
+
+
+def prune(session: Session, now: datetime) -> int:
+    """Cancella i valori giornalieri più vecchi di KEEP_DAYS: lo spazio su Neon resta limitato. Non fa commit."""
+    return (session.query(CtPrice).filter(CtPrice.period == "day", CtPrice.taken_at < now - KEEP_DAYS)
+            .delete(synchronize_session=False))
 
 
 def compact(session: Session, now: datetime) -> int:

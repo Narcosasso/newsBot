@@ -57,13 +57,11 @@ def upgrade() -> None:
         sa.UniqueConstraint("blueprint_id", "lang", "condition", "reverse", "zero", "taken_at",
                             name="uq_ct_price_reading"),
     )
-    op.create_index("ix_ct_prices_blueprint_id", "ct_prices", ["blueprint_id"])
     op.create_index("ix_ct_prices_taken_at", "ct_prices", ["taken_at"])
 
 
 def downgrade() -> None:
     op.drop_index("ix_ct_prices_taken_at", table_name="ct_prices")
-    op.drop_index("ix_ct_prices_blueprint_id", table_name="ct_prices")
     op.drop_table("ct_prices")
     for col in ("id_product", "expansion_id", "blueprint_id"):
         op.drop_index(f"ix_ct_blueprints_{col}", table_name="ct_blueprints")

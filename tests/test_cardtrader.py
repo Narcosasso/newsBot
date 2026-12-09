@@ -324,6 +324,20 @@ def test_compaction_after_7_days_one_row_per_day(sessions):
         assert compact(s, datetime(2026, 12, 9, 12, tzinfo=ROME)) == 0     # idempotente
 
 
+def test_daily_values_older_than_400_days_are_deleted(sessions):
+    from datetime import datetime
+    from cardbot.prices.ct_prices import ROME, prune
+    now = datetime(2026, 12, 9, 12, tzinfo=ROME)
+    with sessions() as s:
+        for days, period in ((401, "day"), (399, "day"), (401, "6h")):
+            s.add(CtPrice(blueprint_id=1, lang="it", condition="NM", reverse=period == "6h", zero=True, period=period,
+                          taken_at=now - timedelta(days=days), low=1, median=2, offers=3))
+        s.flush()
+        assert prune(s, now) == 1
+        s.commit()
+        assert sorted((r.period, r.reverse) for r in s.query(CtPrice)) == [("6h", True), ("day", False)]
+
+
 async def test_job_runs_catalog_then_prices(sessions):
     from cardbot.jobs.cardtrader import run_all
 

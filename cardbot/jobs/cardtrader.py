@@ -55,7 +55,7 @@ def snapshot_summary(r: SnapshotReport) -> str:
     if r.requests == 0 and not r.errors:
         return f"Prezzi CardTrader: {r.status}"
     text = (f"Prezzi CardTrader: {r.requests} richieste al marketplace, {r.blueprints} carte, {r.rows} righe salvate"
-            f", {r.compacted} letture accorpate per giorno")
+            f", {r.compacted} letture accorpate per giorno, {r.pruned} valori oltre 400 giorni cancellati")
     return text + (f", errori: {'; '.join(r.errors)}" if r.errors else "")
 
 
