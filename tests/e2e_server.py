@@ -29,6 +29,7 @@ from cardbot.trades import create_trade
 from tests.conftest import CHARIZARD_FILTERS, FakeCatalog
 from tests.test_app_api import FakeFx, FakeReader
 from tests.test_graded import FakeGraded
+from tests.news_seed import seed_news
 
 PIN = "482915"
 OWNER = "393330000000"
@@ -102,6 +103,7 @@ def seed(sessions) -> None:
         mine = next(i for i in col.items if i.card_id == "30th-c-022")
         create_trade(s, friend, user.id, give=[(theirs.id, 1)], take=[(mine.id, 1)], message="Ti va lo scambio?")
         s.commit()
+        seed_news(s, user)   # avvisi per la pagina Novità
 
 
 def build_app():

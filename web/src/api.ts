@@ -218,6 +218,25 @@ export type CtHistory = {
   complete?: boolean;
 };
 
+export type NewsItem = {
+  kind: "price" | "wish";
+  id: string;
+  at: string;
+  name: string;
+  where: string;
+  card_id: string;
+  catalog_lang: string;
+  variant: string;
+  currency: string;
+  tag?: string;
+  old?: number | null;
+  new?: number | null;
+  pct?: number | null;
+  target?: number | null;
+  delivery?: string;
+  delivered?: boolean;
+};
+
 export type FriendCollection = { id: number; name: string; kind: string; cards: number; unique: number; value?: number };
 export type Friend = { id: number; name: string; cards: number; unique: number; collections: FriendCollection[];
   they_have: number; you_have: number };
@@ -376,6 +395,7 @@ const makeApi = (req: Req) => ({
   cardtrader: (idProduct: number, q: { lang: string; variant: string; condition: string; zero: boolean;
     metric: "median" | "low"; range: CtRange }) =>
     req<CtHistory>(`/api/cardtrader/${idProduct}?${new URLSearchParams({ ...q, zero: String(q.zero) })}`),
+  news: () => req<{ days: number; items: NewsItem[] }>("/api/news"),
   pushTest: () => req<{ sent: number }>("/api/push/test", { method: "POST" }),
   scan: (image: Blob) =>
     req<ScanResult>("/api/scan", { method: "POST", headers: { "Content-Type": image.type }, body: image }),

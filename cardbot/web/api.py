@@ -26,6 +26,7 @@ from cardbot.prices.ct_prices import history as ct_history
 from cardbot.web.history import cardmarket_history
 from cardbot.web.browse import add_browse_routes, owned_by_card
 from cardbot.web.friends_api import add_friend_routes
+from cardbot.web.news_api import add_news_routes
 from cardbot.web.push_api import add_push_routes
 from cardbot.web.collections_api import add_collection_routes, owned_for
 from cardbot.web.custom_images import add_custom_image_routes, apply_custom, custom_map
@@ -291,6 +292,7 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
     add_custom_image_routes(router, current_user, db, container)
     add_browse_routes(router, current_user, db, container)
     add_push_routes(router, current_user, db, container)
+    add_news_routes(router, current_user, db)
     add_friend_routes(router, current_user, db, container, start_session, guard)
     return router
 

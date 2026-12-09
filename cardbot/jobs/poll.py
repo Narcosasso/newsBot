@@ -149,7 +149,7 @@ async def run_poll(sessions: sessionmaker[Session], guide: CardmarketPriceGuide,
     if push is not None and not dry_run:  # lista desideri: prezzo sotto l'obiettivo
         for user_id, text in wishes:
             try:
-                await push.send_to_user(user_id, "PokeVault · lista desideri", text, url="/#/collection", tag="desideri")
+                await push.send_to_user(user_id, "PokeVault · lista desideri", text, url="/#/novita", tag="desideri")
             except Exception as exc:
                 log.warning("Avviso lista desideri non inviato: %s", exc)
     if push is not None and not dry_run:

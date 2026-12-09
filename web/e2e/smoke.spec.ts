@@ -189,3 +189,22 @@ test("notifiche: pulsante per inviare una notifica di prova", async ({ page }) =
   await expect(page.getByText(/Inviata: dovrebbe arrivare tra qualche secondo/)).toBeVisible();
   expect(tests).toBe(1);
 });
+
+test("novità: avvisi di prezzo e lista desideri, anche se la notifica non è arrivata", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/#/collection");
+  const bell = page.getByRole("button", { name: /^Novità/ });
+  await expect(bell).toHaveAccessibleName("Novità (ce ne sono di nuove)");
+  await bell.click();
+  await expect(page).toHaveURL(/#\/novita$/);
+  await expect(page.getByRole("heading", { name: "Novità" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Oggi" })).toBeVisible();
+  await expect(page.getByText(/notifica non arrivata/)).toBeVisible();
+  await expect(page.getByText("−20,0%").or(page.getByText("-20,0%")).first()).toBeVisible();
+  await expect(page.getByText("Pikachu")).toBeVisible();
+  await expect(page.getByText("Bulbasaur")).toHaveCount(0);    // oltre i 60 giorni
+  await noSideScroll(page);
+  await page.getByRole("button", { name: "Chiudi" }).click();
+  await expect(page).toHaveURL(/#\/collection$/);
+  await expect(page.getByRole("button", { name: "Novità", exact: true })).toBeVisible();  // pallino spento
+});

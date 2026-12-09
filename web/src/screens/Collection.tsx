@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, cached, type ChecklistResult, type CollectionDetail, type CollectionItem, type CollectionSummary, type ImportReport } from "../api";
 import { CATALOG_BADGE, CONDITIONS, date, dayMonth, flagFor, gain, LANG_CHIPS, pct, plural, price, trendClass } from "../format";
-import { COLLECTION_CHANGED, openCard } from "../nav";
+import { COLLECTION_CHANGED, go, openCard } from "../nav";
 import { CardImage, Header, Icon, RarityMark, SortBar, type SortOption, Spinner, sortBy } from "../ui";
 import { ChecklistImport, ImportChooser } from "./ImportList";
 import { SettingsSheet } from "./Settings";
 import { TrackedList } from "./Tracked";
+import { NEWS_SEEN, newsSeenAt } from "./News";
 import { PriceChart } from "../chart";
 
 const SORTS: SortOption[] = [
@@ -63,6 +64,15 @@ export function CollectionScreen() {
     }).catch((e) => setError((e as Error).message));
 
   useEffect(() => { loadList(); }, []);
+  // pallino sulla campanella se c'è un avviso più recente dell'ultima apertura di Novità
+  const [fresh, setFresh] = useState(false);
+  useEffect(() => {
+    const seen = Date.parse(newsSeenAt()) || 0;
+    api.news().then((r) => setFresh(r.items.some((it) => Date.parse(it.at) > seen))).catch(() => {});
+    const off = () => setFresh(false);
+    window.addEventListener(NEWS_SEEN, off);
+    return () => window.removeEventListener(NEWS_SEEN, off);
+  }, []);
   useEffect(() => {
     lastSelected = selected;
     try { if (selected !== null) localStorage.setItem("pv:collection", String(selected)); } catch { /* niente */ }
@@ -90,6 +100,9 @@ export function CollectionScreen() {
   return (
     <>
       <Header title="Collezione" right={<>
+        <button class="round bell" onClick={() => go("novita")} aria-label={fresh ? "Novità (ce ne sono di nuove)" : "Novità"}>
+          <Icon name="bell" />{fresh && <span class="bell-dot" />}
+        </button>
         <button class="round" onClick={() => setChooser(true)} aria-label="Importa"><Icon name="upload" /></button>
         <button class="round" onClick={() => setSettings(true)} aria-label="Impostazioni"><Icon name="gear" /></button>
       </>} />

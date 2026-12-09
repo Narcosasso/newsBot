@@ -184,7 +184,7 @@ async def send_pending(sessions: sessionmaker[Session], push, now: datetime | No
             lines = [n.text for n in notes]
             pushed, error = 0, None
             try:
-                pushed = await push.send_to_user(user_id, push_title(lines), push_body(lines))
+                pushed = await push.send_to_user(user_id, push_title(lines), push_body(lines), url="/#/novita")
             except Exception as exc:
                 log.error("Notifica push fallita per l'utente %s: %s", user_id, exc)
                 error = exc

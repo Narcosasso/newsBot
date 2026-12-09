@@ -595,3 +595,18 @@ img.card-img.loaded { animation: fade-in 0.25s ease; }
 .sortbar.compact .sort-dir { min-width: 38px; font-size: 16px; padding: 6px 10px; }
 .filter-row .chip { padding: 7px 12px; }
 .searchbar.small { margin-top: 10px; }
+
+/* --- Novità ------------------------------------------------------------------------------------------ */
+.round-spacer { width: 44px; flex: none; }
+.news { padding-top: 8px; }
+.news-day { margin-top: 14px; }
+.news-day-title { padding: 0 20px 8px; font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.news-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--surface-2); color: var(--muted); }
+.news-icon.up { color: var(--up); }
+.news-icon.down { color: var(--down); }
+.news-icon.wish { color: var(--accent); }
+.news-values { font-size: 14px; color: var(--text); font-variant-numeric: tabular-nums; }
+.news-pct { font-weight: 650; }
+.news-warn { color: var(--down); }
+.bell { position: relative; }
+.bell-dot { position: absolute; top: 9px; right: 10px; width: 9px; height: 9px; border-radius: 50%; background: var(--down); border: 2px solid var(--surface); }
