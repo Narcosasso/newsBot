@@ -1,4 +1,4 @@
-"""Job giornaliero: aggiorna i prezzi delle carte tracciate e invia le notifiche.
+"""Job giornaliero: aggiorna i prezzi delle carte tracciate e invia gli avvisi come notifiche dell'app.
 
   python -m cardbot.jobs.poll             # esecuzione normale
   python -m cardbot.jobs.poll --dry-run   # mostra cosa notificherebbe, senza salvare né inviare
@@ -18,7 +18,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from cardbot.alerts.outbox import EvaluationReport, SendReport, Sender, evaluate_targets, send_pending
+from cardbot.alerts.outbox import EvaluationReport, SendReport, evaluate_targets, send_pending
 from cardbot.alerts.sources import CardmarketPriceGuide, PriceData, TCGdexPrices
 from cardbot.alerts.tracking import PSA10
 from cardbot.analysis.market import CardmarketProductList, compute_set_stats, refresh_products
@@ -56,8 +56,9 @@ class PollReport:
                 lines.append(f"Mercato: {c['products_added']} prodotti nuovi, andamento di {c['sets']} espansioni")
         if self.sending:
             s = self.sending
-            lines.append(f"Invio: {s.messages} riepiloghi ({s.notifications_sent} notifiche, "
-                         f"{s.used_template} con template WhatsApp, {s.pushed} push), {s.failed} fallite")
+            lines.append(f"Notifiche dell'app: {s.messages} riepiloghi ({s.notifications_sent} avvisi, "
+                         f"{s.pushed} dispositivi), {s.failed} non consegnati, "
+                         f"{s.skipped} saltati (notifiche non attive)")
         return "\n".join(lines)
 
 
@@ -103,8 +104,8 @@ async def _load_graded(session: Session, graded) -> dict | None:
     return out
 
 
-async def run_poll(sessions: sessionmaker[Session], guide: CardmarketPriceGuide, sender: Sender | None,
-                   template: str, template_lang: str, fallback: TCGdexPrices | None = None,
+async def run_poll(sessions: sessionmaker[Session], guide: CardmarketPriceGuide,
+                   fallback: TCGdexPrices | None = None,
                    dry_run: bool = False, force: bool = False, graded=None, product_list=None,
                    push=None) -> PollReport:
     collections = None
@@ -143,8 +144,8 @@ async def run_poll(sessions: sessionmaker[Session], guide: CardmarketPriceGuide,
                 await push.send_to_user(user_id, "PokeVault · lista desideri", text, url="/#/collection", tag="desideri")
             except Exception as exc:
                 log.warning("Avviso lista desideri non inviato: %s", exc)
-    if (sender is not None or push is not None) and not dry_run:
-        sending = await send_pending(sessions, sender, template, template_lang, push=push)
+    if push is not None and not dry_run:
+        sending = await send_pending(sessions, push)
     return PollReport(status=status, evaluation=evaluation, sending=sending, collections=collections)
 
 
@@ -160,7 +161,6 @@ def main(argv: list[str] | None = None) -> int:
     from cardbot.catalog.tcgdex import TCGdexCatalog
     from cardbot.config import get_settings
     from cardbot.db import make_engine, make_session_factory
-    from cardbot.whatsapp.client import WhatsAppClient
     from cardbot.prices.graded import GradedPrices
     from cardbot.push import PushSender
 
@@ -172,15 +172,9 @@ def main(argv: list[str] | None = None) -> int:
 
     s = get_settings()
     sessions = make_session_factory(make_engine(s.database_url))
-    sender = None
-    if s.whatsapp_token and s.whatsapp_phone_number_id:
-        sender = WhatsAppClient(s.whatsapp_token, s.whatsapp_phone_number_id, s.whatsapp_api_version)
-    elif not args.dry_run:
-        log.warning("WHATSAPP_TOKEN/WHATSAPP_PHONE_NUMBER_ID mancanti: le notifiche restano in coda")
 
     report = asyncio.run(run_poll(
-        sessions, CardmarketPriceGuide(s.cardmarket_price_guide_url), sender,
-        s.whatsapp_alert_template, s.whatsapp_template_lang,
+        sessions, CardmarketPriceGuide(s.cardmarket_price_guide_url),
         fallback=TCGdexPrices(TCGdexCatalog(s.tcgdex_base_url, s.tcgdex_max_rps)),
         dry_run=args.dry_run, force=args.force,
         graded=GradedPrices(s.pokemonpricetracker_api_key) if s.pokemonpricetracker_api_key else None,

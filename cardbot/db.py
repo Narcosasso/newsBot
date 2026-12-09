@@ -37,7 +37,7 @@ class User(Base):
     # Soglia di notifica predefinita: avvisa se la variazione supera ENTRAMBE (None = condizione disattivata).
     threshold_pct: Mapped[float | None] = mapped_column(Float, default=DEFAULT_THRESHOLD_PCT)
     threshold_eur: Mapped[float | None] = mapped_column(Float, default=DEFAULT_THRESHOLD_EUR)
-    # Ultimo messaggio ricevuto: entro 24 ore si può rispondere con testo libero, dopo serve un template.
+    # Ultimo messaggio ricevuto in chat (finestra di servizio di 24 ore di WhatsApp).
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # App PokeVault: amici invitati (wa_id fittizio "app:…", niente WhatsApp), con nome e PIN propri.

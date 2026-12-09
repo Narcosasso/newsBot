@@ -69,6 +69,17 @@ dal prezzo attuale.
 
 ## Notifiche
 
+Gli avvisi arrivano **solo come notifiche dell'app PokeVault** (push), anche ad app chiusa. Il bot WhatsApp
+resta per cercare prezzi e scegliere le carte da seguire, ma non manda più avvisi: da dicembre 2026 il job non
+usa più i template WhatsApp. Per riceverli: PokeVault → Collezione → ingranaggio → *Attiva notifiche*, su ogni
+telefono che vuoi; *Invia notifica di prova* controlla che arrivino.
+
+| Avviso | Quando | Tag |
+| --- | --- | --- |
+| Prezzo cambiato (carte seguite, anche PSA 10) | job giornaliero, oltre la soglia | `prezzi` |
+| Lista desideri | job giornaliero, prezzo sotto la cifra scelta | `desideri` |
+| Scambi con gli amici | subito, a ogni passaggio | `scambi` |
+
 - **Cosa si sorveglia:** il *trend* Cardmarket di ogni gruppo di lingue (ITA/ENG/… insieme, JAP a parte).
   KOR e CIN non hanno prezzi, quindi non sono tracciabili.
 - **Quando scatta:** se il trend cambia di almeno **10% e almeno 1 €** rispetto all'**ultimo valore notificato**.
@@ -76,10 +87,13 @@ dal prezzo attuale.
   l'ultimo valore notificato e non con il giorno prima, così una salita lenta ma continua prima o poi avvisa.
 - **Mai doppioni:** uno snapshot per versione del price guide, una notifica per (prezzo, snapshot) con vincolo
   UNIQUE, il riferimento si aggiorna nella stessa transazione. L'invio è "al massimo una volta": un invio
-  interrotto a metà non viene ripetuto, mentre un errore esplicito di WhatsApp viene ritentato al giro dopo.
-- **Un messaggio per giro:** tutte le variazioni di un utente arrivano insieme.
-- **Oltre le 24 ore:** se non scrivi al bot da più di 24 ore, WhatsApp accetta solo un template approvato
-  (vedi sotto). Entro le 24 ore il bot manda un messaggio normale e gratuito.
+  interrotto a metà non viene ripetuto, mentre una notifica che nessun dispositivo ha ricevuto (`failed`) viene
+  ritentata ai giri successivi, per 3 giorni.
+- **Una notifica per giro:** tutte le variazioni di un utente arrivano insieme; la notifica mostra le prime 4 righe
+  («…e altre N» per il resto) e apre la Collezione.
+- **Notifiche non attive:** se l'utente non le ha attivate su nessun dispositivo, l'avviso resta salvato come
+  `skipped` e non viene ritentato (attivarle dopo non recupera gli avvisi vecchi). Non è un errore: il job esce
+  con errore solo se c'è almeno un avviso `failed`.
 
 ### Job giornaliero
 
@@ -120,19 +134,6 @@ In produzione (stessa immagine del job; lo schema lo aggiorna il deploy):
 gcloud run jobs execute cardbot-poll --region europe-west1 --wait --args=python,-m,cardbot.jobs.images,--repair
 ```
 
-### Template WhatsApp per le notifiche
-
-In [WhatsApp Manager](https://business.facebook.com/wa/manage/message-templates/) → *Message templates* →
-*Create template*:
-
-- **Categoria:** Utility · **Nome:** `price_alert` · **Lingua:** Italiano (`it`)
-- **Corpo:**
-  `Ciao! {{1}} variazioni di prezzo sulle carte Pokémon che segui: {{2}}. Scrivi al bot per vedere i prezzi aggiornati.`
-- **Esempi:** `{{1}}` = `1`, `{{2}}` = `Charizard ex · 151 006/165 (Holo) — ITA: 8,13 € → 9,50 € +16,9%`
-
-L'approvazione di solito arriva in pochi minuti. Nome e lingua si configurano con `WHATSAPP_ALERT_TEMPLATE` e
-`WHATSAPP_TEMPLATE_LANG`. Per inviare template serve un metodo di pagamento in WhatsApp Manager.
-
 ## App PokeVault (iPhone, senza store)
 
 Oltre al bot c'è **PokeVault**, un'app web installabile (PWA) servita dallo stesso servizio Cloud Run: niente
@@ -151,8 +152,8 @@ Cosa fa oggi (fase 1):
 - **Scheda carta**: immagine, prezzi Cardmarket per lingua (prezzo di mercato, minimo, media vendite,
   andamento 7 e 30 giorni), **carte gradate** per società e voto (PSA, CGC, BGS, TAG, ACE…) convertite in euro
   col cambio BCE del giorno, statistiche, set, link a Cardmarket / TCGplayer / eBay;
-- **Segui questa carta**: scegli le lingue e se seguire anche il PSA 10; gli avvisi arrivano su WhatsApp
-  (le notifiche push dell'app arriveranno in una fase successiva);
+- **Segui questa carta**: scegli le lingue e se seguire anche il PSA 10; gli avvisi arrivano come notifica
+  dell'app (vedi «Notifiche»);
 - **Scansiona**: scanner dal vivo con la fotocamera. Inquadri la carta nel riquadro e, quando resta ferma, la
   riconosce da sola (modalità *Automatico*; in *Manuale* scatti tu); poi passi alla carta successiva. Le carte lette
   restano in elenco con *+ Collezione* per aggiungerle al volo. In alternativa: foto dalla galleria o codice
@@ -201,10 +202,10 @@ Cosa fa oggi (fase 1):
   per posseduti / mancanti; toccando un Pokémon si vedono tutte le sue carte. Nei risultati di ricerca un segno ✓
   indica le carte che hai già;
 - **Notifiche dell'app**: in Collezione tocca l'ingranaggio → *Attiva notifiche*. Gli avvisi di prezzo delle carte
-  seguite arrivano come notifica di PokeVault (oltre che su WhatsApp), anche ad app chiusa. Su iPhone servono
-  iOS 16.4+ e l'app aperta dall'icona sulla Home. Le chiavi che firmano le notifiche (VAPID) si creano da sole al
-  primo uso e restano nel database; non serve configurare nulla. Con le notifiche dell'app gli avvisi arrivano
-  anche fuori dalla finestra di 24 ore di WhatsApp, senza il template `price_alert`;
+  seguite arrivano come notifica di PokeVault (è l'unico canale degli avvisi), anche ad app chiusa. Su iPhone
+  servono iOS 16.4+ e l'app aperta dall'icona sulla Home. *Invia notifica di prova* (stessa schermata, con le
+  notifiche attive) manda una notifica a tutti i tuoi dispositivi. Le chiavi che firmano le notifiche (VAPID) si
+  creano da sole al primo uso e restano nel database; non serve configurare nulla;
 - **Storico prezzi**: nella scheda carta, sotto ogni prezzo, il grafico dei prezzi salvati ogni notte (carte in
   collezione e seguite; compare dal secondo giorno); in Collezione il grafico del valore totale, che si apre e si
   chiude dal pulsante accanto a «⋯» (chiuso di default sul telefono, così le prime carte si vedono subito; la
@@ -421,9 +422,8 @@ L'URL `https://…trycloudflare.com` stampato è quello da usare come *Callback 
 
 - Le risposte del bot entro 24 ore dal tuo ultimo messaggio sono *messaggi di servizio*: dal 1° ottobre 2026
   i primi 1.000 al mese per numero sono gratuiti. Per uso personale resti nella soglia.
-- Le **notifiche** (prossima fase) partono quando non stai scrivendo al bot, quindi oltre la finestra di 24 ore:
-  serve un **template "utility"** approvato da Meta (circa 0,03 $ a messaggio in Italia) e un metodo di pagamento
-  in WhatsApp Manager. Il bot le raggrupperà in un solo messaggio per ciclo.
+- Gli **avvisi di prezzo** non passano da WhatsApp (sono notifiche dell'app, gratuite): niente template né
+  metodo di pagamento in WhatsApp Manager.
 
 ## Struttura
 
@@ -441,7 +441,7 @@ cardbot/
 ├── prices/graded.py       # prezzi PSA 10 (PokemonPriceTracker)
 ├── alerts/rules.py        # soglie e confronto (logica pura)
 ├── alerts/tracking.py     # carte seguite e prezzi sorvegliati
-├── alerts/outbox.py       # snapshot, notifiche idempotenti, invio a digest (testo o template)
+├── alerts/outbox.py       # snapshot, notifiche idempotenti, invio a digest come notifica push dell'app
 ├── alerts/sources.py      # price guide Cardmarket (ETag) e fallback TCGdex
 ├── jobs/poll.py           # job giornaliero
 ├── whatsapp/              # client Cloud API e parsing dei webhook
@@ -801,8 +801,8 @@ anche a mano (*Actions > Deploy > Run workflow*). Si può rilanciare: aggiorna c
 - **PokemonPriceTracker Free**: 100 crediti al giorno; ogni carta PSA 10 costa 2 crediti (ricerca in chat o
   controllo giornaliero). Il bot tiene in memoria i risultati per 6 ore e lascia 20 crediti di riserva al controllo
   notturno; il piano gratuito è per uso personale.
-- Restano i costi d'uso già visti: i template WhatsApp oltre le 24 ore (circa 0,03 $) e, solo se scegli Claude per
-  le foto, circa 1-4 centesimi a foto.
+- Resta solo un costo d'uso: se scegli Claude per le foto, circa 1-4 centesimi a foto. Gli avvisi sono notifiche
+  dell'app, gratuite.
 
 ### Database e migrazioni
 

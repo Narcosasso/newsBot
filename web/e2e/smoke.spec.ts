@@ -151,3 +151,26 @@ test("grafico del valore: la scelta di aprirlo o chiuderlo resta", async ({ page
   await page.reload();
   await expect(page.getByRole("button", { name: /il grafico$/ })).toHaveAttribute("aria-expanded", after);
 });
+
+test("notifiche: pulsante per inviare una notifica di prova", async ({ page }) => {
+  // Il browser dei test non ha un servizio push: si simula un telefono con le notifiche già attive.
+  await page.addInitScript(() => {
+    Object.defineProperty(Notification, "permission", { get: () => "granted" });
+    Object.defineProperty(navigator, "standalone", { get: () => true });  // iPhone: app sulla schermata Home
+    const sub = { endpoint: "https://push.example/telefono", toJSON: () => ({ endpoint: "https://push.example/telefono" }) };
+    Object.defineProperty(ServiceWorkerContainer.prototype, "ready", {
+      get: () => Promise.resolve({ pushManager: { getSubscription: async () => sub } }),
+    });
+  });
+  let tests = 0;
+  await signIn(page);
+  await page.route("**/api/push/status?**", (r) => r.fulfill({ json: { devices: 1, this_device: true } }));
+  await page.route("**/api/push/test", (r) => { tests++; return r.fulfill({ json: { sent: 1 } }); });
+  await page.goto("/#/collection");
+  await page.getByRole("button", { name: "Impostazioni" }).click();
+  await expect(page.getByText("✓ Attive su questo telefono")).toBeVisible();
+  await expect(page.getByText(/arrivano solo come notifica dell'app/)).toBeVisible();
+  await page.getByRole("button", { name: "Invia notifica di prova" }).click();
+  await expect(page.getByText(/Inviata: dovrebbe arrivare tra qualche secondo/)).toBeVisible();
+  expect(tests).toBe(1);
+});

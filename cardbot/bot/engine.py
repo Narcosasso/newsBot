@@ -306,7 +306,7 @@ class Engine:
         if with_psa and result.graded:
             lines.append("🏅 Seguo anche il prezzo *PSA 10* (vendite USA, in dollari).")
         lines += [
-                 f"🔔 Ti scrivo quando il prezzo sale o scende di almeno {th.describe()}.",
+                 f"🔔 Ti avviso con una notifica dell'app PokeVault quando il prezzo sale o scende di almeno {th.describe()}.",
                  "⏰ Controllo i prezzi ogni mattina."]
         if result.untracked_langs:
             lines.append(f"⚠️ {_langs_text(result.untracked_langs)}: nessun prezzo disponibile, non posso "
@@ -468,5 +468,5 @@ class Engine:
                         manage=frozenset({PSA10}))
         th = effective_threshold(user, tracking)
         await self._out.send_text(user.wa_id, f"✅ Seguo anche il prezzo PSA 10 di *{name}*.\n{graded_line(g)}\n"
-                                              f"🔔 Ti scrivo quando cambia di almeno "
+                                              f"🔔 Ti avviso con una notifica dell'app PokeVault quando cambia di almeno "
                                               f"{th.describe().replace('€', '$')}.")
