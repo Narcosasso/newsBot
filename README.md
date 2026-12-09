@@ -837,7 +837,9 @@ anche a mano (*Actions > Deploy > Run workflow*). Si può rilanciare: aggiorna c
 
 Ogni PR viene rivista da un agente separato, che non l'ha scritta: `.github/workflows/review.yml` usa
 [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) con il token dell'abbonamento
-Claude, `CLAUDE_CODE_OAUTH_TOKEN` (secret del repository, creato con `claude setup-token`; nessuna chiave API). L'agente legge solo il diff e i file (nessun comando, nessuna scrittura) e controlla segreti
+Claude, `CLAUDE_CODE_OAUTH_TOKEN` (secret del repository, creato con `claude setup-token`; nessuna chiave API).
+L'agente legge solo il diff, preparato prima in `.revisione/`, e i file (Read, Glob, Grep: nessun comando, nessuna
+scrittura, nessuna rete) e controlla segreti
 e dati veri nel repository pubblico, segreti nei log, migrazioni, permessi e sicurezza. L'esito diventa una review di
 `github-actions[bot]` (approvazione o richiesta di modifiche, con i **rischi per il deploy** in una sezione a parte)
 e il check `revisione`, verde solo se approva.
@@ -845,6 +847,9 @@ e il check `revisione`, verde solo se approva.
 - Il workflow parte con `pull_request_target`: la sua definizione e il passo che pubblica la review vengono sempre
   da `main`, quindi una PR non può modificare il revisore per approvarsi. Il codice della PR viene solo letto.
   Conseguenza: una PR che modifica `review.yml` viene rivista con la versione di `main`; la nuova vale dalla PR dopo.
+- Prima dell'agente il workflow cancella dal checkout `.claude/`, `CLAUDE.md`, `CLAUDE.local.md` e `.mcp.json`, e
+  l'agente carica solo le impostazioni utente (`--setting-sources user`): una PR non può aggiungere hook, permessi,
+  server MCP o istruzioni al proprio revisore.
 - Le PR da fork non vengono riviste (niente token per codice di terzi).
 - Nei log pubblici non finisce l'output dell'agente (`show_full_output` e `display_report` spenti).
 - Costo: nessuno a consumo, le revisioni usano i limiti d'uso dell'abbonamento Claude (come una sessione di
@@ -876,28 +881,53 @@ viene rivista con il revisore vecchio: è voluto.
 
 Dopo il merge, `deploy.yml` fa:
 
-1. **test** (`tests.yml`) e, in parallelo, **riepilogo** (`deploy/riepilogo.py`): nel riepilogo del run scrive cosa
-   stai approvando (PR incluse, migrazioni sì/no, rischi segnalati dal revisore, controlli dopo il deploy) e ti
-   manda una notifica push di PokeVault con la versione breve e il link al run. La notifica parte avviando il job
-   `cardbot-poll` con `python -m cardbot.jobs.notify <messaggio>`: nessun segreto nuovo, arriva solo al
-   proprietario (il primo utente non invitato da un altro). Il comando deve già esistere nell'immagine in
-   produzione: al primo deploy che lo introduce la notifica prima dell'approvazione non arriva;
+1. **test** (`tests.yml`), poi **riepilogo** (`deploy/riepilogo.py`): nel riepilogo del run scrive cosa stai
+   approvando (PR incluse dall'ultimo deploy riuscito, migrazioni sì/no, rischi segnalati dal revisore, controlli
+   dopo il deploy) e ti manda una notifica push di PokeVault con la versione breve e il link al run. Il riepilogo
+   gira prima della tua approvazione, quindi **non usa l'account del deploy**: legge solo da GitHub, e la notifica
+   parte con l'account `cardbot-notifier` (sotto), che può solo avviare il job `cardbot-poll` con
+   `python -m cardbot.jobs.notify <messaggio>`. Nessun segreto nuovo; arriva solo al proprietario (il primo utente
+   non invitato da un altro). Il comando deve già esistere nell'immagine in produzione: al primo deploy che lo
+   introduce la notifica prima dell'approvazione non arriva;
 2. **deploy**, nell'ambiente `production` con *Required reviewers*: aspetta che tu approvi dalla notifica dell'app
    GitHub (*Prevent self-review* deve restare spento: il deploy parte da un tuo merge). Poi:
-   - backup del database (sotto), migrazioni, revisione nuova senza traffico, `/health` sulla revisione nuova,
-     traffico;
+   - backup del database (sotto) per primo, poi job sull'immagine nuova, migrazioni, revisione nuova senza
+     traffico, `/health` sulla revisione nuova, traffico;
    - **smoke test sull'URL vero** (`deploy/smoke.sh`: `/health`, pagina dell'app, manifest, service worker, API
      privata che deve rispondere 401);
-   - se `/health` o lo smoke falliscono, **il traffico torna da solo alla revisione precedente**; le migrazioni
+   - se `/health` della revisione nuova fallisce il traffico non si sposta; se falliscono lo spostamento o lo
+     smoke, **il traffico torna da solo alla revisione precedente**; le migrazioni
      restano (sono pensate per funzionare anche con il codice precedente), per tornare indietro anche con il
      database c'è il backup;
    - notifica push con l'esito (riuscito, fallito, traffico riportato indietro).
 
+**Account della notifica** (una volta sola, in Cloud Shell, dopo `deploy/github-wif.sh`):
+
+```bash
+PROJECT_ID=cardbot-123456 GITHUB_REPO_ID=1222941256 ./deploy/notificatore.sh
+```
+
+Crea `cardbot-notifier` con il solo ruolo *Cloud Run Jobs Executor With Overrides* sul job `cardbot-poll` e lo
+collega a GitHub con lo stesso pool di `github-wif.sh`. Poi imposta la variabile `GCP_NOTIFY_SA` che lo script
+stampa. Senza la variabile il riepilogo c'è lo stesso, solo senza notifica.
+
+**Prima del merge della PR che introduce tutto questo** (altrimenti i deploy si fermano o restano senza revisore):
+
+1. secret del repository `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`);
+2. *Settings > Actions > General* → «Allow GitHub Actions to create and approve pull requests»;
+3. ambiente `production`: secret `NEON_API_KEY` e variabile `NEON_PROJECT_ID` (senza, il backup fallisce e il
+   deploy si ferma prima di toccare il database); *Prevent self-review* spento;
+4. facoltativo: `deploy/notificatore.sh` e variabile `GCP_NOTIFY_SA`.
+
+Dopo il merge: `revisione` fra i check obbligatori del ruleset di `main`.
+
 ### Backup automatico del database (Neon)
 
-Prima delle migrazioni ogni deploy crea un branch Neon `backup-AAAA-MM-GG-HHMM-<commit>` dal branch principale
+Come primo passo dopo l'approvazione (prima ancora di aggiornare il job, che altrimenti applicherebbe le migrazioni
+nuove alla prossima esecuzione pianificata) ogni deploy crea un branch Neon `backup-AAAA-MM-GG-HHMM-<commit>` dal branch principale
 (`deploy/neon_backup.py`, API di Neon; copia istantanea senza compute, quindi niente ore di calcolo) e cancella i
-backup oltre gli ultimi 5 (il piano Free ha un limite di 10 branch). Se il backup fallisce il deploy si ferma prima
+backup oltre gli ultimi 5 (il piano Free ha un limite di 10 branch). Cancella solo i branch con esattamente quel
+formato di nome: quelli creati a mano, anche se iniziano con `backup-`, restano. Se il backup fallisce il deploy si ferma prima
 di toccare il database. Serve, nell'ambiente `production` di GitHub (non nel repository, così è usabile solo dopo
 la tua approvazione):
 
@@ -914,7 +944,9 @@ revisione di quel commit (vedi «Backup, ripristino e tornare indietro»); dopo,
 
 `deploy/lettore.sh` crea `cardbot-reader` con Logs Viewer e Cloud Run Viewer sul progetto e Artifact Registry Reader
 sul solo repository delle immagini: legge log, stato di servizio e job e le immagini, nient'altro (niente segreti,
-IAM, database o modifiche). Lo usa Claude per i controlli dopo il deploy. Una volta sola, in Cloud Shell:
+IAM, database o modifiche). Lo usa Claude per i controlli dopo il deploy. Attenzione a due cose: i log possono
+contenere dati degli utenti (nomi, carte, richieste), e Cloud Run Viewer mostra le variabili d'ambiente in chiaro
+del servizio (i segreti stanno in Secret Manager e restano fuori). Una volta sola, in Cloud Shell:
 
 ```bash
 PROJECT_ID=cardbot-123456 ./deploy/lettore.sh

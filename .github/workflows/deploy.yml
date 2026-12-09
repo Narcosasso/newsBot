@@ -23,13 +23,16 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   # Cosa stai approvando: PR incluse, migrazioni, rischi segnalati dal revisore, controlli dopo il deploy.
-  # Gira prima dell'approvazione (nessun ambiente): legge solo, e manda la notifica col job cardbot-poll.
+  # Gira prima dell'approvazione e senza l'account del deploy: legge solo da GitHub. La notifica usa un account a
+  # parte (GCP_NOTIFY_SA, deploy/notificatore.sh) che può solo avviare il job cardbot-poll; senza, viene saltata.
   riepilogo:
+    needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read         # ultimo deploy riuscito = commit in produzione
       pull-requests: read   # review del revisore automatico (già pubbliche)
-      id-token: write       # token Google: commit in produzione e notifica tramite il job
+      id-token: write       # solo per l'account della notifica
     env:
       PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION || 'europe-west1' }}
@@ -39,21 +42,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SA }}
-
-      - uses: google-github-actions/setup-gcloud@v2
-
-      - name: Commit in produzione (tag dell'immagine della revisione con il traffico)
+      - name: Commit in produzione (ultimo deploy riuscito)
         id: prod
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          REV="$(gcloud run services describe cardbot --project "$PROJECT_ID" --region "$REGION" --format json \
-            | jq -r '.status.traffic | max_by(.percent // 0) | .revisionName' || true)"
-          IMAGE="$(gcloud run revisions describe "$REV" --project "$PROJECT_ID" --region "$REGION" \
-            --format 'value(spec.containers[0].image)' 2>/dev/null || true)"
-          echo "sha=${IMAGE##*:}" >> "$GITHUB_OUTPUT"
+          SHA="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""' || true)"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Riepilogo
         id: sum
@@ -61,9 +57,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 deploy/riepilogo.py "${{ steps.prod.outputs.sha }}" "$GITHUB_SHA"
 
+      - name: Account della notifica configurato?
+        id: notify
+        env:
+          NOTIFY_SA: ${{ vars.GCP_NOTIFY_SA }}
+        run: |
+          if [ -n "$NOTIFY_SA" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"
+          else echo "GCP_NOTIFY_SA non impostata: niente notifica prima dell'approvazione (deploy/notificatore.sh)."; fi
+
+      - if: steps.notify.outputs.ok == '1'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_NOTIFY_SA }}
+
+      - if: steps.notify.outputs.ok == '1'
+        uses: google-github-actions/setup-gcloud@v2
+
       # Il comando cardbot.jobs.notify deve già esistere nell'immagine in produzione: al primo deploy che lo
       # introduce la notifica non parte (non blocca nulla).
       - name: Notifica push «deploy da approvare»
+        if: steps.notify.outputs.ok == '1'
         continue-on-error: true
         run: |
           gcloud run jobs execute cardbot-poll --project "$PROJECT_ID" --region "$REGION" --async \
@@ -75,7 +89,7 @@ jobs:
     environment: production
     permissions:
       contents: read
-      id-token: write   # serve solo qui: per chiedere il token a Google
+      id-token: write   # token Google dell'account del deploy
     env:
       PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION || 'europe-west1' }}
@@ -109,19 +123,20 @@ jobs:
           docker buildx imagetools inspect --raw "$IMAGE" \
             | python3 -c 'import json, sys; sys.exit("Immagine pubblicata come indice: controlla il build" if "manifests" in json.load(sys.stdin) else 0)'
 
-      # Ordine: job → migrazioni → servizio senza traffico → /health della revisione nuova → traffico.
-      # Se un passo fallisce il deploy si ferma e il traffico resta sulla revisione precedente.
-      - name: 1. Job sull'immagine nuova
-        run: gcloud run jobs update "$JOB" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" --quiet
-
-      # Backup prima di toccare il database: branch Neon con data e commit, gli ultimi 5. Se fallisce, ci si ferma.
-      - name: 2a. Backup del database (branch Neon)
+      # Ordine: backup → job → migrazioni → servizio senza traffico → /health della revisione nuova → traffico →
+      # smoke test. Fino al traffico, se un passo fallisce il deploy si ferma e il traffico resta dov'era.
+      # Backup per primo: dopo il passo 1 anche le esecuzioni pianificate del job applicherebbero le migrazioni
+      # nuove (l'entrypoint fa alembic upgrade head). Branch Neon con data e commit, gli ultimi 5.
+      - name: 0. Backup del database (branch Neon)
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
         run: python3 deploy/neon_backup.py "$GITHUB_SHA"
 
-      - name: 2b. Migrazioni del database (bloccante)
+      - name: 1. Job sull'immagine nuova
+        run: gcloud run jobs update "$JOB" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" --quiet
+
+      - name: 2. Migrazioni del database (bloccante)
         run: |
           gcloud run jobs execute "$JOB" --project "$PROJECT_ID" --region "$REGION" \
             --args=alembic,upgrade,head --wait
@@ -152,9 +167,10 @@ jobs:
             | jq -r '.status.traffic | max_by(.percent // 0) | .revisionName')"
           echo "PRIMA=$PRIMA" >> "$GITHUB_ENV"
           echo "Revisione con il traffico finora: $PRIMA"
+          # Segnato prima: se il comando fallisce a metà, il ritorno alla revisione precedente scatta comunque.
+          echo "TRAFFICO_SPOSTATO=1" >> "$GITHUB_ENV"
           gcloud run services update-traffic "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
             --to-revisions "$REVISION=100" --quiet
-          echo "TRAFFICO_SPOSTATO=1" >> "$GITHUB_ENV"
 
       - name: 5b. Smoke test sull'URL vero
         id: smoke
@@ -163,7 +179,8 @@ jobs:
             --format 'value(status.url)')"
           ./deploy/smoke.sh "$URL"
 
-      # /health o lo smoke falliscono dopo lo spostamento: il traffico torna alla revisione di prima.
+      # Lo spostamento del traffico o lo smoke test falliscono: il traffico torna alla revisione di prima.
+      # (/health della revisione nuova è controllato prima dello spostamento, al passo 4.)
       # Le migrazioni restano (sono compatibili con la revisione precedente); per tornare indietro anche col
       # database c'è il branch di backup (README, «Backup, ripristino e tornare indietro»).
       - name: Ritorno alla revisione precedente

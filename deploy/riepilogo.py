@@ -19,7 +19,6 @@ import os
 import re
 import subprocess
 import sys
-import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -78,7 +77,7 @@ def add_risks(s: Summary, repo: str, token: str) -> None:
     for pr in s.prs:
         try:
             reviews = [r for r in fetch_reviews(repo, pr, token) if (r.get("user") or {}).get("login") == REVIEWER]
-        except (urllib.error.URLError, json.JSONDecodeError):
+        except Exception:   # rete, timeout, risposta strana: il riepilogo non deve mai fermare il deploy
             reviews = []
         if not reviews:
             s.unreviewed.append(pr)
@@ -157,7 +156,6 @@ def main(argv: list[str]) -> int:
         title, body = short(s)
         with open(path, "a", encoding="utf-8") as f:
             f.write(f"message={encode(title, body, run_url)}\n")
-            f.write(f"migrations={'true' if s.migrations else 'false'}\n")
     return 0
 
 

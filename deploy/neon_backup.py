@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -24,6 +25,8 @@ from typing import Any, Callable
 
 API = "https://console.neon.tech/api/v2"
 PREFIX = "backup-"
+# Solo i branch creati da questo script (backup-AAAA-MM-GG-HHMM-sha7) vengono mai cancellati.
+NAME_RE = re.compile(r"^backup-\d{4}-\d{2}-\d{2}-\d{4}-[0-9a-f]{7}$")
 KEEP = 5
 WAIT_SECONDS = 180
 
@@ -58,7 +61,7 @@ def backup_name(commit: str, now: datetime) -> str:
 
 def to_delete(branches: list[dict[str, Any]], keep: int = KEEP) -> list[dict[str, Any]]:
     """Branch di backup oltre gli ultimi `keep` (per data di creazione); mai il principale né quelli protetti."""
-    backups = [b for b in branches if str(b.get("name", "")).startswith(PREFIX)
+    backups = [b for b in branches if NAME_RE.fullmatch(str(b.get("name", "")))
                and not b.get("default") and not b.get("primary") and not b.get("protected")]
     backups.sort(key=lambda b: str(b.get("created_at", "")), reverse=True)
     return backups[keep:]

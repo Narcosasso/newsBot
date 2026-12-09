@@ -63,6 +63,9 @@ def test_backup_creates_branch_from_main_and_keeps_last_five():
     api = FakeNeon([{"id": "br-main", "name": "main", "default": True, "created_at": "2026-01-01T00:00:00Z"},
                     {"id": "br-dev", "name": "dev", "created_at": "2026-02-01T00:00:00Z"},
                     {"id": "br-p", "name": "backup-protetto", "protected": True, "created_at": "2026-01-02T00:00:00Z"},
+                    # creati a mano con lo stesso prefisso: non sono dello script, non si toccano
+                    {"id": "br-m", "name": "backup-prima-del-trasloco", "created_at": "2025-01-01T00:00:00Z"},
+                    {"id": "br-x", "name": "backup-2025-01-01-1000-ABCDEFG", "created_at": "2025-01-01T00:00:00Z"},
                     *[_backup(i) for i in range(1, 7)]])
     name, deleted = neon.run(api, "prj-1", "0123456789abcdef", now=datetime(2026, 12, 9, 18, 30, tzinfo=timezone.utc),
                              sleep=lambda s: None)
@@ -71,7 +74,7 @@ def test_backup_creates_branch_from_main_and_keeps_last_five():
     # 6 vecchi + 1 nuovo = 7 backup: restano i 5 più recenti, mai main, dev o quelli protetti
     assert deleted == ["backup-2026-11-02-1000-abcdef2", "backup-2026-11-01-1000-abcdef1"]
     names = {b["name"] for b in api.branches}
-    assert {"main", "dev", "backup-protetto", name} <= names
+    assert {"main", "dev", "backup-protetto", "backup-prima-del-trasloco", "backup-2025-01-01-1000-ABCDEFG", name} <= names
     assert len([n for n in names if n.startswith("backup-2026")]) == 5
 
 
