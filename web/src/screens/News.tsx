@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api, type NewsItem } from "../api";
 import { date, pct, price, trendClass } from "../format";
 import { openCard } from "../nav";
+import { Flags } from "../flags";
 import { Icon, Spinner } from "../ui";
 
 const SEEN_KEY = "pv:news-seen";
@@ -72,7 +73,8 @@ export function NewsScreen({ onClose }: { onClose: () => void }) {
                   </span>
                   <div class="list-main">
                     <div class="strong">{it.name}</div>
-                    <div class="muted small">{[it.where, it.kind === "price" ? it.tag : "Lista desideri"].filter(Boolean).join(" · ")}</div>
+                    <div class="muted small">{it.where}{it.where && " · "}{it.kind !== "price" ? "Lista desideri"
+                      : it.graded ? <><Icon name="medal" size="1em" /> {it.graded}</> : <Flags codes={it.langs ?? []} />}</div>
                     {it.kind === "price" ? (
                       <div class="news-values">
                         {price(it.old ?? null, it.currency)} → <b>{price(it.new ?? null, it.currency)}</b>

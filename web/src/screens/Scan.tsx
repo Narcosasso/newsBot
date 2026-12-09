@@ -10,6 +10,7 @@ const CARD_RATIO = 88 / 63;
 const SAMPLE = 24;            // lato dell'immagine minuscola usata per capire se la carta è ferma
 const STEADY_DIFF = 7;        // differenza media (0-255) sotto cui due fotogrammi sono "uguali"
 const STEADY_FRAMES = 5;      // ~1,2 s fermi prima dello scatto automatico
+const FOUND = "ok:";          // prefisso dello stato quando la carta è riconosciuta (mostrato con la spunta)
 const MOVED_DIFF = 22;        // dopo uno scatto, aspetto che la carta cambi davvero
 
 type Scanned = { card: CardSummary; confident: boolean; at: number };
@@ -99,7 +100,7 @@ export function ScanScreen() {
         const card = r.candidates[0];
         if (r.confident) {
           setScanned((list) => [{ card, confident: true, at: Date.now() }, ...list.filter((x) => x.card.id !== card.id)]);
-          setStatus(`✓ ${card.name} ${card.number_label ?? ""}`);
+          setStatus(`${FOUND}${card.name} ${card.number_label ?? ""}`);
           if (navigator.vibrate) navigator.vibrate(40);
         } else {
           setResult(r);
@@ -168,7 +169,7 @@ export function ScanScreen() {
   const pick = (card: CardSummary) => {
     setScanned((list) => [{ card, confident: true, at: Date.now() }, ...list.filter((x) => x.card.id !== card.id)]);
     setResult(null);
-    setStatus(`✓ ${card.name} ${card.number_label ?? ""}`);
+    setStatus(`${FOUND}${card.name} ${card.number_label ?? ""}`);
   };
 
   // Aggiunta veloce alla collezione: prima variante della carta, lingua in base al catalogo.
@@ -206,7 +207,7 @@ export function ScanScreen() {
         <div class="scanner">
           <video ref={video} playsInline muted autoPlay />
           <div class="scan-guide"><span /></div>
-          <div class={`scan-status ${busy ? "busy" : ""}`}>{busy ? <><span class="dot" /> Leggo la carta…</> : status}</div>
+          <div class={`scan-status ${busy ? "busy" : ""}`}>{busy ? <><span class="dot" /> Leggo la carta…</> : status.startsWith(FOUND) ? <><Icon name="check" size="1em" /> {status.slice(FOUND.length)}</> : status}</div>
           <div class="scan-controls">
             <button class={`chip ${auto ? "on" : ""}`} onClick={() => setAuto(!auto)}>{auto ? "Automatico" : "Manuale"}</button>
             <button class="shutter" onClick={shoot} disabled={busy} aria-label="Scatta" />
@@ -248,7 +249,7 @@ export function ScanScreen() {
                     </div>
                   </button>
                   <button class={`mini ${added[key] ? "" : "gold"}`} onClick={() => quickAdd(card)} disabled={added[key]}>
-                    {added[key] ? "✓ Aggiunta" : <><Icon name="plus" size={14} /> Collezione</>}
+                    {added[key] ? <><Icon name="check" size="1em" /> Aggiunta</> : <><Icon name="plus" size={14} /> Collezione</>}
                   </button>
                 </div>
               );

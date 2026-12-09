@@ -139,7 +139,7 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
         {state === "on" && (
           <>
             <div class="row gap">
-              <span class="pill gold">✓ Attive su questo telefono</span>
+              <span class="pill gold"><Icon name="check" size="1em" /> Attive su questo telefono</span>
               <button class="mini danger" onClick={disable} disabled={busy}>Disattiva</button>
             </div>
             <button class="btn ghost" onClick={test} disabled={busy}><Icon name="bell" size={18} /> Invia notifica di prova</button>

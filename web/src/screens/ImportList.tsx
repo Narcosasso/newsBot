@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import { api, type ChecklistPreview, type ChecklistResult, type CollectionSummary } from "../api";
 import { LANG_CHIPS, plural } from "../format";
 import { openCard } from "../nav";
+import { FLAG_NAMES } from "../flags";
 import { Icon, Spinner } from "../ui";
 
 /** Scelta del tipo di import: file di MyDex o lista incollata (es. "Carte che mi mancano" di Pullaxy). */
@@ -83,13 +84,13 @@ export function ChecklistImport({ collections, onDone, onClose }: {
               {preview.sets.length > 1 && <> · con {preview.sets.slice(1).map((s) => s.name).join(", ")}</>}
             </p>
             <label class="switch"><input type="checkbox" checked={wish} onChange={() => setWish(!wish)} />
-              <span>❤ Metti nella lista desideri <b>{plural(wishCount, "carta che ti manca", "carte che ti mancano")}</b></span></label>
+              <span><Icon name="heart-fill" size="1em" /> Metti nella lista desideri <b>{plural(wishCount, "carta che ti manca", "carte che ti mancano")}</b></span></label>
             <label class="switch"><input type="checkbox" checked={mine} onChange={() => setMine(!mine)} />
-              <span>✓ Segna come tue <b>{plural(ownCount, "carta", "carte")}</b> (1 copia)</span></label>
+              <span><Icon name="check" size="1em" /> Segna come tue <b>{plural(ownCount, "carta", "carte")}</b> (1 copia)</span></label>
             {mine && (
               <div class="row gap">
                 <select class="input" value={lang} onChange={(e) => setLang((e.target as HTMLSelectElement).value)} aria-label="Lingua">
-                  {LANG_CHIPS.map((l) => <option value={l.code}>{l.flag} {l.label}</option>)}
+                  {LANG_CHIPS.map((l) => <option value={l.code}>{FLAG_NAMES[l.code] ?? l.label}</option>)}
                 </select>
                 {own.length > 1 && (
                   <select class="input" value={target} onChange={(e) => setTarget(Number((e.target as HTMLSelectElement).value))} aria-label="Collezione">

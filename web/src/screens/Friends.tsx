@@ -1,13 +1,13 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, cached, type CollectionItem, type Friend, type FriendItem, type Trade, type TradeCard } from "../api";
-import { date, LANG_CHIPS, plural, price } from "../format";
+import { date, plural, price } from "../format";
 import { go, openCard } from "../nav";
+import { Flag } from "../flags";
 import { CardImage, Header, Icon, Spinner } from "../ui";
 
 /** Quale copia: "PSA 10" per le gradate, altrimenti la condizione (NM, EX…). */
 const copyLabel = (c: { condition?: string; grading_company?: string | null; grade?: string | null }) =>
   c.grading_company ? `${c.grading_company} ${c.grade}` : (c.condition ?? "NM");
-const flag = (code: string) => LANG_CHIPS.find((l) => l.code === code)?.flag ?? "";
 const STATUS: Record<Trade["status"], string> = {
   proposed: "In attesa di risposta", accepted: "Accettato: scambiatevi le carte", rejected: "Rifiutato",
   cancelled: "Annullato", countered: "Sostituito da una controproposta", completed: "Completato", undone: "Annullato dopo il completamento",
@@ -88,8 +88,8 @@ function FriendsHome() {
                   <div class="muted small">{plural(f.cards, "carta", "carte")} · {plural(f.unique, "diversa", "diverse")}</div>
                   {(f.they_have > 0 || f.you_have > 0) && (
                     <div class="target-list">
-                      {f.they_have > 0 && <span class="target"><span class="target-tag">❤</span>{f.they_have} che cerchi</span>}
-                      {f.you_have > 0 && <span class="target"><span class="target-tag">↔</span>{f.you_have} che cerca</span>}
+                      {f.they_have > 0 && <span class="target"><span class="target-tag"><Icon name="heart-fill" size="1em" /></span>{f.they_have} che cerchi</span>}
+                      {f.you_have > 0 && <span class="target"><span class="target-tag"><Icon name="swap" size="1em" /></span>{f.you_have} che cerca</span>}
                     </div>
                   )}
                 </div>
@@ -173,12 +173,12 @@ function FriendView({ id }: { id: number }) {
             <div class="tile-img">
               <CardImage src={i.image} alt={i.name} />
               {i.quantity > 1 && <span class="qty">×{i.quantity}</span>}
-              {i.i_want && <span class="flag-want">❤</span>}
-              {i.i_have && <span class="owned-badge">✓</span>}
-              {on && <span class="pick-check">✓</span>}
+              {i.i_want && <span class="flag-want" title="La cerchi"><Icon name="heart-fill" size="1em" /></span>}
+              {i.i_have && <span class="owned-badge" title="Ce l'hai già"><Icon name="check" size="1em" /></span>}
+              {on && <span class="pick-check"><Icon name="check" size="1em" /></span>}
             </div>
             <span class="tile-name">{i.name}</span>
-            <span class="tile-sub">{flag(i.lang)} {i.number_label ?? ""} · {i.set_name ?? ""}</span>
+            <span class="tile-sub"><Flag code={i.lang} /> {i.number_label ?? ""} · {i.set_name ?? ""}</span>
             {values && i.unit_price !== null && <span class="tile-price">{price(i.unit_price)}</span>}
           </button>
         );
@@ -195,10 +195,10 @@ function FriendView({ id }: { id: number }) {
         <span />
       </div>
       <div class="chips">
-        <button class={`chip ${tab === "matches" ? "on" : ""}`} onClick={() => setTab("matches")}>↔ Scambi possibili</button>
+        <button class={`chip ${tab === "matches" ? "on" : ""}`} onClick={() => setTab("matches")}><Icon name="swap" size="1em" /> Scambi possibili</button>
         {friend.collections.map((c) => (
           <button class={`chip ${tab === String(c.id) ? "on" : ""}`} onClick={() => setTab(String(c.id))}>
-            {c.kind === "wishlist" ? "❤ " : ""}{c.name} ({c.cards})
+            {c.kind === "wishlist" && <><Icon name="heart-fill" size="1em" /> </>}{c.name} ({c.cards})
           </button>
         ))}
       </div>
@@ -216,11 +216,11 @@ function FriendView({ id }: { id: number }) {
       {tab === "matches" && !matches && <Spinner />}
       {tab === "matches" && matches && (
         <>
-          <h2 class="section">❤ Ha carte che cerchi</h2>
+          <h2 class="section"><Icon name="heart-fill" size="1em" /> Ha carte che cerchi</h2>
           {matches.they_have.length === 0
-            ? <p class="muted pad">Nessuna carta della tua lista desideri: aggiungine dalla scheda di una carta (❤).</p>
+            ? <p class="muted pad">Nessuna carta della tua lista desideri: aggiungine dalla scheda di una carta (<Icon name="heart-fill" size="1em" />).</p>
             : grid(matches.they_have, false)}
-          <h2 class="section">↔ Cerca carte che hai</h2>
+          <h2 class="section"><Icon name="swap" size="1em" /> Cerca carte che hai</h2>
           {matches.you_have.length === 0
             ? <p class="muted pad">Nella sua lista desideri non c'è nessuna delle tue carte.</p>
             : grid(matches.you_have, true)}
@@ -231,7 +231,7 @@ function FriendView({ id }: { id: number }) {
         <>
           <p class="muted small pad">{plural(col.items.reduce((s, i) => s + i.quantity, 0), "carta", "carte")}
             {col.show_values && col.value !== undefined ? ` · valore ${price(col.value)}` : " · valori nascosti"}
-            {" · ❤ = la cerchi, ✓ = ce l'hai già"}</p>
+            {" · "}<Icon name="heart-fill" size="1em" /> = la cerchi, <Icon name="check" size="1em" /> = ce l'hai già</p>
           {grid(col.items, false, col.show_values)}
         </>
       )}
@@ -304,7 +304,7 @@ function TradeComposer({ friend, initialTake, initialGive, parentId, onClose, on
           <CardImage src={p.item.image} alt={p.item.name} class="thumb" />
           <div class="owned-info">
             <div class="strong">{p.item.name}</div>
-            <div class="muted small">{flag(p.item.lang)} {p.item.number_label} · {p.item.unit_price !== null ? `${price(p.item.unit_price)} cad.` : "prezzo n.d."}</div>
+            <div class="muted small"><Flag code={p.item.lang} /> {p.item.number_label} · {p.item.unit_price !== null ? `${price(p.item.unit_price)} cad.` : "prezzo n.d."}</div>
           </div>
           <div class="stepper">
             <button onClick={() => setQty(m, set, p.item.id, p.qty - 1)} aria-label="Una in meno"><Icon name="minus" size={16} /></button>
@@ -359,9 +359,9 @@ function TradeComposer({ friend, initialTake, initialGive, parentId, onClose, on
                   <CardImage src={i.image} alt={i.name} class="thumb" />
                   <div class="owned-info">
                     <div class="strong">{i.name}{i.quantity > 1 ? ` ×${i.quantity}` : ""}</div>
-                    <div class="muted small">{flag(i.lang)} {i.number_label} · {i.set_name} · {copyLabel(i)}</div>
+                    <div class="muted small"><Flag code={i.lang} /> {i.number_label} · {i.set_name} · {copyLabel(i)}</div>
                   </div>
-                  <span class="pick-dot">{chosen[i.id] ? "✓" : "+"}</span>
+                  <span class="pick-dot"><Icon name={chosen[i.id] ? "check" : "plus"} size="1em" /></span>
                 </button>
               ))}
             </div>
@@ -398,7 +398,7 @@ export function TradeSheet({ trade, onClose, onChanged }: { trade: Trade; onClos
       <CardImage src={c.image} alt={c.name} class="thumb" />
       <div class="owned-info">
         <div class="strong">{c.name}{c.quantity > 1 ? ` ×${c.quantity}` : ""}</div>
-        <div class="muted small">{flag(c.lang)} {c.number_label} · {c.set_name} · {copyLabel(c)}</div>
+        <div class="muted small"><Flag code={c.lang} /> {c.number_label} · {c.set_name} · {copyLabel(c)}</div>
       </div>
       <span class="small">{c.total !== null ? price(c.total) : "—"}</span>
     </button>

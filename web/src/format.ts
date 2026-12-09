@@ -40,13 +40,13 @@ export function dayMonth(value: string): string {
 }
 
 export const LANG_CHIPS = [
-  { code: "it", label: "ITA", flag: "🇮🇹" },
-  { code: "en", label: "ENG", flag: "🇬🇧" },
-  { code: "de", label: "DEU", flag: "🇩🇪" },
-  { code: "fr", label: "FRA", flag: "🇫🇷" },
-  { code: "es", label: "SPA", flag: "🇪🇸" },
-  { code: "pt", label: "POR", flag: "🇵🇹" },
-  { code: "ja", label: "JAP", flag: "🇯🇵" },
+  { code: "it", label: "ITA" },
+  { code: "en", label: "ENG" },
+  { code: "de", label: "DEU" },
+  { code: "fr", label: "FRA" },
+  { code: "es", label: "SPA" },
+  { code: "pt", label: "POR" },
+  { code: "ja", label: "JAP" },
 ];
 
 export const TYPE_IT: Record<string, string> = {
@@ -80,9 +80,6 @@ export function rarity(value: string | null | undefined): string {
 /** Bandiera del catalogo della carta: le internazionali non hanno badge. */
 export const CATALOG_BADGE: Record<string, string> = { ja: "JP", "zh-tw": "CN" };
 
-/** Bandiera della lingua di stampa di una carta posseduta. */
-const FLAGS: Record<string, string> = { ...Object.fromEntries(LANG_CHIPS.map((l) => [l.code, l.flag])), ko: "🇰🇷", zh: "🇨🇳" };
-export const flagFor = (code: string) => FLAGS[code] ?? code.toUpperCase();
 
 /** Condizioni come su Cardmarket (la sigla resta quella internazionale, il nome è nel titolo). */
 export const CONDITIONS: { code: string; label: string }[] = [

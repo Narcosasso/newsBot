@@ -5,9 +5,9 @@ import { CardGrid, Header, Icon, SortBar, type SortOption, Spinner, sortBy } fro
 
 const FILTERS = [
   { id: "all", label: "Tutte" },
-  { id: "en", label: "🇬🇧 Internazionali" },
-  { id: "ja", label: "🇯🇵 Giapponesi" },
-  { id: "zh", label: "🇨🇳 Cinesi" },
+  { id: "en", label: "Internazionali" },
+  { id: "ja", label: "Giapponesi" },
+  { id: "zh", label: "Cinesi" },
 ];
 
 const SORTS: SortOption[] = [
@@ -106,7 +106,7 @@ export function SearchScreen() {
           <button class={`chip ${lang === f.id ? "on" : ""}`} onClick={() => setLang(f.id)}>{f.label}</button>
         ))}
         <span class="chip-sep" />
-        <button class={`chip ${mine ? "on" : ""}`} onClick={() => setMine(!mine)}>✓ Che ho</button>
+        <button class={`chip ${mine ? "on" : ""}`} onClick={() => setMine(!mine)}><Icon name="check" size="1em" /> Che ho</button>
       </div>
 
       {busy && <Spinner />}

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, cached, type CardDetail, type CollectionSummary, type CtHistory, type CtRange, type Graded, type OwnedItem,
   type PriceGroup, type TrackingInfo } from "../api";
-import { CATALOG_BADGE, CONDITIONS, date, flagFor, gain, GRADERS, GRADES, LANG_CHIPS, pct, plural, price, rarity, STAGE_IT,
+import { CATALOG_BADGE, CONDITIONS, date, gain, GRADERS, GRADES, LANG_CHIPS, pct, plural, price, rarity, STAGE_IT,
   trendClass, TYPE_IT } from "../format";
+import { Flag } from "../flags";
 import { CardImage, Icon, Spinner } from "../ui";
 import { PriceChart } from "../chart";
 import { collectionChanged } from "../nav";
@@ -204,7 +205,7 @@ function PriceBlock({ group }: { group: PriceGroup }) {
   const twin = group.card_label?.split(" · ")[1];
   return (
     <div class="price-block">
-      <div class="price-head">{group.label}</div>
+      <div class="price-head">{group.langs.map((l, i) => <>{i > 0 && " · "}<Flag code={l} /> {LANG_NAMES[l] ?? l.toUpperCase()}</>)}</div>
       {group.estimated && twin && <div class="price-twin">Abbinata a: {twin}</div>}
       {cm ? (
         <>
@@ -226,7 +227,7 @@ function PriceBlock({ group }: { group: PriceGroup }) {
       )}
       {cm?.id_product && <HistoryChart idProduct={cm.id_product} near={cm.trend ?? cm.avg7 ?? 0} currency={cm.currency} />}
       {tp && (tp.market !== null || tp.low !== null) && (
-        <div class="price-extra">🇺🇸 TCGplayer <b>{price(tp.market, tp.currency)}</b>
+        <div class="price-extra"><Flag code="us" /> TCGplayer <b>{price(tp.market, tp.currency)}</b>
           {tp.low !== null && <span class="muted"> · da {price(tp.low, tp.currency)}</span>}</div>
       )}
     </div>
@@ -299,7 +300,7 @@ function CardTraderPanel({ detail, variant }: { detail: CardDetail; variant: Car
             <div class="chips wrap" role="radiogroup" aria-label="Lingua">
               {(data.langs?.length ? data.langs : [lang]).map((l) => (
                 <button class={`chip ${l === lang ? "on" : ""}`} role="radio" aria-checked={l === lang} onClick={() => setLang(l)}>
-                  {flagFor(l)} {LANG_NAMES[l] ?? l.toUpperCase()}</button>
+                  <Flag code={l} /> {LANG_NAMES[l] ?? l.toUpperCase()}</button>
               ))}
             </div>
             <div class="row gap wrap">
@@ -350,8 +351,8 @@ function HistoryChart({ idProduct, near, currency }: { idProduct: number; near: 
 
 function Trend({ value, label }: { value: number | null; label: string }) {
   const cls = trendClass(value);
-  const arrow = cls === "up" ? "↗" : cls === "down" ? "↘" : "→";
-  return <span class={`trend ${cls}`}>{arrow} {pct(value)} <small>{label}</small></span>;
+  const arrow = cls === "up" ? "trend-up" : cls === "down" ? "trend-down" : "trend-flat";
+  return <span class={`trend ${cls}`}><Icon name={arrow} size="1em" /> {pct(value)} <small>{label}</small></span>;
 }
 
 function PriceNotes({ groups }: { groups: PriceGroup[] }) {
@@ -390,7 +391,8 @@ function GradedPanel({ graded, chinese }: { graded: Graded | null; chinese: bool
                 <div class="grade-price">{g.price_eur !== null ? price(g.price_eur) : price(g.price_usd, "USD")}</div>
                 {g.price_eur !== null && <div class="grade-sub">{price(g.price_usd, "USD")}</div>}
                 <div class="grade-sub">{plural(g.sales, "vendita", "vendite")}
-                  {g.trend === "up" ? <span class="up"> ↗</span> : g.trend === "down" ? <span class="down"> ↘</span> : ""}</div>
+                  {g.trend === "up" ? <span class="up"> <Icon name="trend-up" size="1em" label="In salita" /></span>
+                    : g.trend === "down" ? <span class="down"> <Icon name="trend-down" size="1em" label="In discesa" /></span> : ""}</div>
               </div>
             ))}
           </div>
@@ -434,7 +436,7 @@ function FollowPanel({ detail, variant, psaAvailable, onSaved }: {
     try {
       const r = await api.track({ card_id: detail.id, catalog_lang: detail.catalog_lang, variant, langs, psa });
       const others = detail.tracking.filter((t) => t.id !== r.tracking.id);
-      onSaved("🔔 Avvisi attivi", [...others, r.tracking]);
+      onSaved("Avvisi attivi", [...others, r.tracking]);
       setEditing(false);
     } catch (e) {
       setError((e as Error).message);
@@ -478,7 +480,7 @@ function FollowPanel({ detail, variant, psaAvailable, onSaved }: {
           <p class="muted">Lingue da seguire</p>
           <div class="chips wrap">
             {LANG_CHIPS.map((l) => (
-              <button class={`chip ${langs.includes(l.code) ? "on" : ""}`} onClick={() => toggle(l.code)}>{l.flag} {l.label}</button>
+              <button class={`chip ${langs.includes(l.code) ? "on" : ""}`} onClick={() => toggle(l.code)}><Flag code={l.code} /> {l.label}</button>
             ))}
           </div>
           {psaAvailable && (
@@ -528,7 +530,7 @@ function withTcgplayer(links: { name: string; url: string }[], graded: Graded | 
   return [links[0], tcg, ...links.slice(1)];
 }
 
-const ADD_LANGS = [...LANG_CHIPS, { code: "ko", label: "KOR", flag: "🇰🇷" }, { code: "zh", label: "CIN", flag: "🇨🇳" }];
+const ADD_LANGS = [...LANG_CHIPS, { code: "ko", label: "KOR" }, { code: "zh", label: "CIN" }];
 
 function OwnedPanel({ detail, onChanged }: {
   detail: CardDetail; onChanged: (owned: OwnedItem[], msg?: string) => void;
@@ -582,7 +584,7 @@ function OwnedPanel({ detail, onChanged }: {
       && (!colId || o.collection_id === colId));
     save({ collection_id: colId, card_id: detail.id, catalog_lang: detail.catalog_lang, variant, lang,
       quantity: (existing?.quantity ?? 0) + qty, condition: cond, grading_company: company || null,
-      grade: company ? grade : null }, "✓ Aggiunta alla collezione");
+      grade: company ? grade : null }, "Aggiunta alla collezione");
   };
 
   const confirmMatch = async (o: OwnedItem) => {
@@ -597,7 +599,7 @@ function OwnedPanel({ detail, onChanged }: {
       {owned.map((o) => (
         <div class="owned-row">
           <div class="owned-info">
-            <div class="strong">{flagFor(o.lang)} {o.variant_label ?? label(o.variant)}</div>
+            <div class="strong"><Flag code={o.lang} /> {o.variant_label ?? label(o.variant)}</div>
             <div class="muted small">
               {o.collection_name}{o.unit_price !== null ? ` · ${price(o.unit_price)} cad.` : ""}
             </div>
@@ -652,7 +654,7 @@ function OwnedPanel({ detail, onChanged }: {
           <p class="muted">Lingua della tua carta</p>
           <div class="chips wrap">
             {ADD_LANGS.map((l) => (
-              <button class={`chip ${lang === l.code ? "on" : ""}`} onClick={() => setLang(l.code)}>{l.flag} {l.label}</button>
+              <button class={`chip ${lang === l.code ? "on" : ""}`} onClick={() => setLang(l.code)}><Flag code={l.code} /> {l.label}</button>
             ))}
           </div>
           <div class="details-form">
@@ -854,7 +856,7 @@ function WishPanel({ detail, variant, onChanged }: {
     try {
       const r = await api.setItem({ card_id: detail.id, catalog_lang: detail.catalog_lang, variant, lang: "any",
         quantity: wish ? 0 : 1, wishlist: true });
-      onChanged(r.owned, wish ? "Tolta dalla lista desideri" : "❤ Nella lista desideri");
+      onChanged(r.owned, wish ? "Tolta dalla lista desideri" : "Nella lista desideri");
     } finally {
       setBusy(false);
     }
@@ -873,7 +875,7 @@ function WishPanel({ detail, variant, onChanged }: {
       <h2><Icon name="heart" size={20} /> Lista desideri</h2>
       {!wish && <p class="muted">Aggiungila se la cerchi: i tuoi amici vedranno che la vuoi e potranno proportela in uno scambio.</p>}
       <button class={`btn ${wish ? "ghost" : "primary"}`} onClick={toggle} disabled={busy}>
-        {wish ? "❤ Nella lista desideri · togli" : "❤ Aggiungi alla lista desideri"}
+        <Icon name={wish ? "heart-fill" : "heart"} size="1em" /> {wish ? "Nella lista desideri · togli" : "Aggiungi alla lista desideri"}
       </button>
       {wish && (
         <>

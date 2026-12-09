@@ -229,6 +229,8 @@ export type NewsItem = {
   variant: string;
   currency: string;
   tag?: string;
+  langs?: string[];
+  graded?: string | null;
   old?: number | null;
   new?: number | null;
   pct?: number | null;

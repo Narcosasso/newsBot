@@ -183,7 +183,7 @@ test("notifiche: pulsante per inviare una notifica di prova", async ({ page }) =
   await page.route("**/api/push/test", (r) => { tests++; return r.fulfill({ json: { sent: 1 } }); });
   await page.goto("/#/collection");
   await page.getByRole("button", { name: "Impostazioni" }).click();
-  await expect(page.getByText("✓ Attive su questo telefono")).toBeVisible();
+  await expect(page.getByText("Attive su questo telefono")).toBeVisible();
   await expect(page.getByText(/arrivano solo come notifica dell'app/)).toBeVisible();
   await page.getByRole("button", { name: "Invia notifica di prova" }).click();
   await expect(page.getByText(/Inviata: dovrebbe arrivare tra qualche secondo/)).toBeVisible();
