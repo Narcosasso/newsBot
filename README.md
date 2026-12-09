@@ -194,8 +194,7 @@ Cosa fa oggi (fase 1):
   originale si cercano per nome nel set collegato (es. 30th Classic Collection). Prima di salvare mostra l'anteprima;
   poi le carte che mancano vanno nella lista desideri e le altre del set in collezione (1 copia, lingua a scelta).
   Le carte che hai già non vengono toccate, e ripetere l'import non crea doppioni;
-- ogni notte il job salva il prezzo di tutte le carte in collezione e di quelle seguite (storico per i grafici e
-  per l'analisi). Espansioni, Pokédex e scanner dal vivo arrivano nelle prossime fasi;
+- ogni notte il job salva il prezzo di tutte le carte in collezione e di quelle seguite (storico per i grafici);
 - **Espansioni**: tutti i set divisi per serie (internazionali, giapponesi, cinesi), dalla più recente; per ogni set
   le carte che possiedi e la percentuale di completamento; nel set, filtro tutte / le mie / mancanti (in grigio);
 - **Pokédex**: i 1025 Pokémon (nomi e numeri da PokéAPI) con quante carte hai di ciascuno, filtri per generazione e
@@ -242,32 +241,7 @@ Cosa fa oggi (fase 1):
     vostre collezioni (e spariscono dalla lista desideri). *Annulla* entro 14 giorni riporta tutto com'era.
     Ogni passaggio arriva come notifica push. L'app non gestisce soldi né spedizioni;
   - gli amici non usano il bot WhatsApp (solo notifiche dell'app), hanno 150 letture di foto al mese a testa
-    (`VISION_FRIEND_LIMIT`) e niente avvisi PSA 10 (i crediti gratuiti sono condivisi);
-- **Tengo o vendo?** (nella scheda carta, tasto *Analizza questa carta*): verdetto (Tieni / Neutrale / Valuta di
-  vendere / Vendi / Valore basso), probabilità stimata che fra 30 giorni la carta valga meno di oggi, intervallo
-  di prezzo probabile, e i motivi uno per uno.
-
-### Come funziona l'analisi «Tengo o vendo?»
-
-Fonti, tutte gratuite: le medie Cardmarket della carta (oggi, ieri, 7 e 30 giorni, prezzo minimo), lo storico
-giornaliero salvato da PokeVault, e due file pubblici di Cardmarket scaricati dal job notturno: l'elenco prodotti
-(espansione, data di uscita, ristampe della stessa carta) e il listino prezzi, da cui si calcola ogni giorno
-l'andamento di tutte le espansioni (variazione mediana delle carte da almeno 0,50 €).
-
-Segnali, ognuno con un punteggio da −1 a +1 e un peso: andamento rispetto alla media dei 30 e dei 7 giorni, picchi
-improvvisi, tendenza dello storico PokeVault, offerta (prezzo minimo rispetto a quello di mercato), andamento del
-set e confronto con la carta, età del set (nei primi mesi di solito i prezzi scendono, i set vecchi tendono a
-salire), ristampe recenti. La media pesata dà la variazione attesa a 30 giorni; con la volatilità stimata diventa
-una probabilità, avvicinata al 50% quando i dati sono pochi (l'affidabilità è indicata: bassa / media / alta).
-È una stima statistica trasparente, non una previsione né un consiglio finanziario. Il codice è in
-`cardbot/analysis/engine.py`.
-
-Dopo il primo deploy con l'analisi, per avere subito i dati dei set senza aspettare la notte:
-
-```bash
-PROJECT_ID=cardbot-123456   # il tuo progetto
-gcloud --project "$PROJECT_ID" run jobs execute cardbot-poll --region europe-west1 --args="job,--force" --wait
-```
+    (`VISION_FRIEND_LIMIT`) e niente avvisi PSA 10 (i crediti gratuiti sono condivisi).
 
 ### Attivarla
 

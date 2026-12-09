@@ -321,7 +321,6 @@ h1, h2, p { margin: 0; }
 .value-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); animation: pulse 1s ease-in-out infinite alternate; }
 @keyframes pulse { to { opacity: 0.3; } }
-.spark { width: 100%; height: 44px; margin-top: 6px; }
 .mini { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 12px; background: var(--surface-2);
   font-size: 13.5px; font-weight: 650; }
 .mini.danger { color: var(--down); }
@@ -358,40 +357,8 @@ select.input { appearance: none; }
 .report-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .link { color: var(--gold); text-align: left; text-decoration: underline; }
 
-/* --- analisi "tengo o vendo" ------------------------------------------------------------------------- */
-.verdict { padding: 14px; border-radius: 16px; display: flex; flex-direction: column; gap: 4px; }
-.verdict-label { font-size: 26px; font-weight: 850; letter-spacing: -0.4px; }
-.verdict p { font-size: 14.5px; line-height: 1.4; }
-.v-hold { background: var(--up-soft); } .v-hold .verdict-label { color: var(--up); }
-.v-neutral { background: var(--surface-2); } .v-neutral .verdict-label { color: var(--text); }
-.v-consider { background: var(--gold-soft); } .v-consider .verdict-label { color: var(--gold); }
-.v-sell { background: var(--down-soft); } .v-sell .verdict-label { color: var(--down); }
-.prob { display: flex; flex-direction: column; gap: 6px; }
-.prob-head { display: flex; justify-content: space-between; font-weight: 750; font-size: 14px; }
-.prob-bar { height: 10px; border-radius: 6px; background: color-mix(in srgb, var(--up) 40%, transparent); overflow: hidden; }
-.prob-bar div { height: 100%; background: var(--down); border-radius: 6px 0 0 6px; }
-.conf-alta { color: var(--up); } .conf-media { color: var(--gold); } .conf-bassa { color: var(--down); }
-.chart-box { padding: 12px; border-radius: 14px; background: var(--surface-2); display: flex; flex-direction: column; gap: 6px; }
+/* --- grafici ----------------------------------------------------------------------------------------- */
 .chart-title { font-size: 13px; font-weight: 700; color: var(--muted); }
-.chart-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
-.spark.tall { height: 90px; }
-.bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; height: 150px; align-items: end; }
-.bar-fill { min-height: 6px; }
-.bar { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; }
-.bar-fill { width: 70%; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 35%, transparent)); }
-.bar:last-child .bar-fill { background: linear-gradient(180deg, var(--gold-fill), color-mix(in srgb, var(--gold-fill) 35%, transparent)); }
-.bar-val { font-size: 11px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.bar-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
-h3.sub { margin: 6px 0 0; font-size: 15px; }
-.signals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.sig { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border-radius: 12px; background: var(--surface-2); }
-.sig p { margin: 2px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.4; }
-.sig b { font-size: 14px; }
-.sig-icon { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 800;
-  background: var(--tint); color: var(--muted); }
-.sig-up .sig-icon { background: var(--up-soft); color: var(--up); }
-.sig-down .sig-icon { background: var(--down-soft); color: var(--down); }
-.set-box { padding: 12px; border-radius: 14px; background: var(--surface-2); display: flex; flex-direction: column; gap: 6px; }
 
 /* --- espansioni e pokédex --------------------------------------------------------------------------- */
 .owned-badge { position: absolute; right: 4px; top: 4px; padding: 1px 6px; border-radius: 9px; font-size: 11px; font-weight: 800;

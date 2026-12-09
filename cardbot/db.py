@@ -288,7 +288,8 @@ class CollectionValue(Base):
 class ProductInfo(Base):
     """Prodotto Cardmarket (carta singola): espansione, "metacarta" (stessa carta in altre stampe) e data di uscita.
 
-    Dall'elenco prodotti pubblico di Cardmarket; serve all'analisi (andamento del set, ristampe, età del set).
+    Non più aggiornata né letta dal codice (serviva all'analisi «Tengo o vendo?», tolta): la tabella resta finché
+    non si decide di eliminarla con una migrazione apposita, così il deploy non cancella dati.
     """
 
     __tablename__ = "product_info"
@@ -301,7 +302,7 @@ class ProductInfo(Base):
 
 
 class SetStats(Base):
-    """Andamento giornaliero di un'espansione Cardmarket, calcolato dal price guide su tutte le sue carte."""
+    """Andamento giornaliero di un'espansione Cardmarket (non più aggiornato: vedi ProductInfo)."""
 
     __tablename__ = "set_stats"
     __table_args__ = (UniqueConstraint("id_expansion", "day", name="uq_set_stats_day"),)
