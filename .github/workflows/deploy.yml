@@ -1,7 +1,9 @@
 name: Deploy
 
 # Pubblica su Cloud Run quando una modifica entra in main, solo se pytest, build e test smoke passano.
-# Nessuna chiave: GitHub ottiene un token temporaneo da Google con Workload Identity Federation.
+# Nessuna chiave Google: GitHub ottiene un token temporaneo da Google con Workload Identity Federation.
+# Il job «deploy» usa l'ambiente production (Required reviewers): aspetta la tua approvazione. Prima il job
+# «riepilogo» scrive nel riepilogo del run cosa stai approvando e te lo manda come notifica push di PokeVault.
 # Configurazione una tantum: deploy/github-wif.sh (stampa le variabili da impostare su GitHub).
 # Se fallisce a metà: README, «Backup, ripristino e tornare indietro».
 on:
@@ -20,8 +22,55 @@ jobs:
   checks:
     uses: ./.github/workflows/tests.yml
 
+  # Cosa stai approvando: PR incluse, migrazioni, rischi segnalati dal revisore, controlli dopo il deploy.
+  # Gira prima dell'approvazione (nessun ambiente): legge solo, e manda la notifica col job cardbot-poll.
+  riepilogo:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # review del revisore automatico (già pubbliche)
+      id-token: write       # token Google: commit in produzione e notifica tramite il job
+    env:
+      PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      REGION: ${{ vars.GCP_REGION || 'europe-west1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Commit in produzione (tag dell'immagine della revisione con il traffico)
+        id: prod
+        run: |
+          REV="$(gcloud run services describe cardbot --project "$PROJECT_ID" --region "$REGION" --format json \
+            | jq -r '.status.traffic | max_by(.percent // 0) | .revisionName' || true)"
+          IMAGE="$(gcloud run revisions describe "$REV" --project "$PROJECT_ID" --region "$REGION" \
+            --format 'value(spec.containers[0].image)' 2>/dev/null || true)"
+          echo "sha=${IMAGE##*:}" >> "$GITHUB_OUTPUT"
+
+      - name: Riepilogo
+        id: sum
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 deploy/riepilogo.py "${{ steps.prod.outputs.sha }}" "$GITHUB_SHA"
+
+      # Il comando cardbot.jobs.notify deve già esistere nell'immagine in produzione: al primo deploy che lo
+      # introduce la notifica non parte (non blocca nulla).
+      - name: Notifica push «deploy da approvare»
+        continue-on-error: true
+        run: |
+          gcloud run jobs execute cardbot-poll --project "$PROJECT_ID" --region "$REGION" --async \
+            --args="python,-m,cardbot.jobs.notify,${{ steps.sum.outputs.message }}"
+
   deploy:
-    needs: checks
+    needs: [checks, riepilogo]
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -65,7 +114,14 @@ jobs:
       - name: 1. Job sull'immagine nuova
         run: gcloud run jobs update "$JOB" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" --quiet
 
-      - name: 2. Migrazioni del database (bloccante)
+      # Backup prima di toccare il database: branch Neon con data e commit, gli ultimi 5. Se fallisce, ci si ferma.
+      - name: 2a. Backup del database (branch Neon)
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+        run: python3 deploy/neon_backup.py "$GITHUB_SHA"
+
+      - name: 2b. Migrazioni del database (bloccante)
         run: |
           gcloud run jobs execute "$JOB" --project "$PROJECT_ID" --region "$REGION" \
             --args=alembic,upgrade,head --wait
@@ -98,6 +154,41 @@ jobs:
           echo "Revisione con il traffico finora: $PRIMA"
           gcloud run services update-traffic "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
             --to-revisions "$REVISION=100" --quiet
+          echo "TRAFFICO_SPOSTATO=1" >> "$GITHUB_ENV"
+
+      - name: 5b. Smoke test sull'URL vero
+        id: smoke
+        run: |
+          URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+            --format 'value(status.url)')"
+          ./deploy/smoke.sh "$URL"
+
+      # /health o lo smoke falliscono dopo lo spostamento: il traffico torna alla revisione di prima.
+      # Le migrazioni restano (sono compatibili con la revisione precedente); per tornare indietro anche col
+      # database c'è il branch di backup (README, «Backup, ripristino e tornare indietro»).
+      - name: Ritorno alla revisione precedente
+        if: failure() && env.TRAFFICO_SPOSTATO == '1' && env.PRIMA != ''
+        run: |
+          gcloud run services update-traffic "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+            --to-revisions "$PRIMA=100" --quiet
+          echo "RIPRISTINATO=1" >> "$GITHUB_ENV"
+          echo "## Traffico riportato a $PRIMA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: 6. Immagini della revisione attiva e della precedente al riparo dalla pulizia del registro
         run: ./deploy/proteggi-immagini.sh "$REVISION" "$PRIMA"
+
+      - name: Notifica push con l'esito
+        if: always()
+        continue-on-error: true
+        run: |
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ "${{ job.status }}" = "success" ]; then
+            TITLE="Deploy riuscito"; BODY="Revisione ${REVISION:-?} attiva, smoke test superato."
+          elif [ "${RIPRISTINATO:-}" = "1" ]; then
+            TITLE="Deploy fallito: traffico riportato indietro"; BODY="Smoke test fallito su ${REVISION:-?}: torna attiva ${PRIMA}."
+          else
+            TITLE="Deploy fallito"; BODY="Il traffico è rimasto sulla revisione precedente. Guarda il run."
+          fi
+          MSG="$(python3 -c 'import base64,json,sys; print(base64.urlsafe_b64encode(json.dumps({"title":sys.argv[1],"body":sys.argv[2],"url":sys.argv[3]},ensure_ascii=False).encode()).decode().rstrip("="))' "$TITLE" "$BODY" "$RUN_URL")"
+          gcloud run jobs execute "$JOB" --project "$PROJECT_ID" --region "$REGION" --async \
+            --args="python,-m,cardbot.jobs.notify,$MSG"

@@ -833,6 +833,128 @@ Variables*: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`;
 impostazioni del servizio restano quelli messi da `gcp.sh`: il workflow cambia solo l'immagine. Si può lanciare
 anche a mano (*Actions > Deploy > Run workflow*). Si può rilanciare: aggiorna condizione e permessi.
 
+### Revisione automatica e merge
+
+Ogni PR viene rivista da un agente separato, che non l'ha scritta: `.github/workflows/review.yml` usa
+[`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) con la chiave `ANTHROPIC_API_KEY`
+(secret del repository). L'agente legge solo il diff e i file (nessun comando, nessuna scrittura) e controlla segreti
+e dati veri nel repository pubblico, segreti nei log, migrazioni, permessi e sicurezza. L'esito diventa una review di
+`github-actions[bot]` (approvazione o richiesta di modifiche, con i **rischi per il deploy** in una sezione a parte)
+e il check `revisione`, verde solo se approva.
+
+- Il workflow parte con `pull_request_target`: la sua definizione e il passo che pubblica la review vengono sempre
+  da `main`, quindi una PR non può modificare il revisore per approvarsi. Il codice della PR viene solo letto.
+  Conseguenza: una PR che modifica `review.yml` viene rivista con la versione di `main`; la nuova vale dalla PR dopo.
+- Le PR da fork non vengono riviste (niente chiave per codice di terzi).
+- Nei log pubblici non finisce l'output dell'agente (`show_full_output` e `display_report` spenti).
+- Costo: la chiave API si paga a consumo, a parte rispetto all'abbonamento Claude. Tienila in un workspace della
+  console Anthropic con un limite di spesa mensile basso.
+
+Quando il revisore approva, Claude attiva l'auto-merge (squash) con l'account del proprietario: la PR entra in `main`
+appena `pytest`, `smoke` e `revisione` sono verdi, e il merge fa partire il deploy (un merge fatto da
+`github-actions` non lo farebbe partire). Una PR alla volta: la successiva parte da `main` aggiornato.
+Impostazioni necessarie: *Settings > Actions > General > Workflow permissions* → «Allow GitHub Actions to create and
+approve pull requests»; nel ruleset di `main`, `revisione` fra i check obbligatori accanto a `pytest` e `smoke`.
+
+**Versione dell'azione fissata.** Il workflow usa uno SHA di commit, non `@v1`: se l'azione cambia, il cambiamento
+entra solo quando lo decidi tu. Per aggiornarla:
+
+```bash
+git ls-remote --tags https://github.com/anthropics/claude-code-action | grep -E 'refs/tags/v1\.[0-9.]+\^\{\}$' | tail -5
+```
+
+Scegli una versione uscita da almeno due settimane, leggi le note di rilascio
+(`https://github.com/anthropics/claude-code-action/releases/tag/vX.Y.Z`, in particolare le voci di sicurezza e gli
+input cambiati), poi in `review.yml` sostituisci lo SHA (quello della riga con `^{}`, cioè il commit, non il tag) e
+aggiorna il commento con la versione e la data, e la versione nel passo «Pubblica la review». La PR che lo fa
+viene rivista con il revisore vecchio: è voluto.
+
+### Approvazione del deploy dal telefono
+
+Dopo il merge, `deploy.yml` fa:
+
+1. **test** (`tests.yml`) e, in parallelo, **riepilogo** (`deploy/riepilogo.py`): nel riepilogo del run scrive cosa
+   stai approvando (PR incluse, migrazioni sì/no, rischi segnalati dal revisore, controlli dopo il deploy) e ti
+   manda una notifica push di PokeVault con la versione breve e il link al run. La notifica parte avviando il job
+   `cardbot-poll` con `python -m cardbot.jobs.notify <messaggio>`: nessun segreto nuovo, arriva solo al
+   proprietario (il primo utente non invitato da un altro). Il comando deve già esistere nell'immagine in
+   produzione: al primo deploy che lo introduce la notifica prima dell'approvazione non arriva;
+2. **deploy**, nell'ambiente `production` con *Required reviewers*: aspetta che tu approvi dalla notifica dell'app
+   GitHub (*Prevent self-review* deve restare spento: il deploy parte da un tuo merge). Poi:
+   - backup del database (sotto), migrazioni, revisione nuova senza traffico, `/health` sulla revisione nuova,
+     traffico;
+   - **smoke test sull'URL vero** (`deploy/smoke.sh`: `/health`, pagina dell'app, manifest, service worker, API
+     privata che deve rispondere 401);
+   - se `/health` o lo smoke falliscono, **il traffico torna da solo alla revisione precedente**; le migrazioni
+     restano (sono pensate per funzionare anche con il codice precedente), per tornare indietro anche con il
+     database c'è il backup;
+   - notifica push con l'esito (riuscito, fallito, traffico riportato indietro).
+
+### Backup automatico del database (Neon)
+
+Prima delle migrazioni ogni deploy crea un branch Neon `backup-AAAA-MM-GG-HHMM-<commit>` dal branch principale
+(`deploy/neon_backup.py`, API di Neon; copia istantanea senza compute, quindi niente ore di calcolo) e cancella i
+backup oltre gli ultimi 5 (il piano Free ha un limite di 10 branch). Se il backup fallisce il deploy si ferma prima
+di toccare il database. Serve, nell'ambiente `production` di GitHub (non nel repository, così è usabile solo dopo
+la tua approvazione):
+
+- secret `NEON_API_KEY`: chiave API di Neon, possibilmente limitata al solo progetto (chiave di organizzazione
+  *project-scoped*; una chiave personale vede tutto l'account);
+- variabile `NEON_PROJECT_ID`: impostazioni del progetto su Neon.
+
+Ripristino da un backup: console Neon → *Branches* → branch principale → *Restore* → «from another branch» → il
+branch `backup-…` voluto (Neon tiene una copia dello stato di prima per poter annullare). Prima ferma il controllo
+notturno (`gcloud scheduler jobs pause cardbot-poll-daily --location europe-west1`) e rimetti il servizio sulla
+revisione di quel commit (vedi «Backup, ripristino e tornare indietro»); dopo, `resume`.
+
+### Account in sola lettura (controlli dopo il deploy)
+
+`deploy/lettore.sh` crea `cardbot-reader` con Logs Viewer e Cloud Run Viewer sul progetto e Artifact Registry Reader
+sul solo repository delle immagini: legge log, stato di servizio e job e le immagini, nient'altro (niente segreti,
+IAM, database o modifiche). Lo usa Claude per i controlli dopo il deploy. Una volta sola, in Cloud Shell:
+
+```bash
+PROJECT_ID=cardbot-123456 ./deploy/lettore.sh
+```
+
+**Consegna della chiave.** Le chiavi JSON dei service account non scadono da sole. Crea la chiave in Cloud Shell,
+mettila nell'ambiente cloud di Claude e cancella il file:
+
+```bash
+gcloud iam service-accounts keys create lettore.json --iam-account cardbot-reader@cardbot-123456.iam.gserviceaccount.com
+base64 -w0 lettore.json > lettore.b64   # da copiare nella variabile GCP_READER_KEY_B64
+shred -u lettore.json                   # dopo aver copiato: shred -u lettore.b64
+```
+
+Nell'ambiente cloud di Claude (menu dell'ambiente → *Edit* → variabili d'ambiente) crea `GCP_READER_KEY_B64` con il
+contenuto di `lettore.b64`, poi cancella anche quel file. La chiave non va mai in chat, nel repository o su GitHub.
+
+**Rotazione ogni 90 giorni** (metti un promemoria nel calendario alla data di creazione + 90 giorni):
+
+```bash
+SA=cardbot-reader@cardbot-123456.iam.gserviceaccount.com
+gcloud iam service-accounts keys list --iam-account "$SA" --managed-by user   # ID e data delle chiavi
+gcloud iam service-accounts keys create lettore.json --iam-account "$SA"      # chiave nuova
+```
+
+Sostituisci il valore di `GCP_READER_KEY_B64` con la chiave nuova (come sopra), controlla che Claude riesca a
+leggere, poi cancella la vecchia e i file locali:
+
+```bash
+gcloud iam service-accounts keys delete ID-CHIAVE-VECCHIA --iam-account "$SA"
+shred -u lettore.json lettore.b64
+```
+
+**Se non serve più** (o se pensi che la chiave sia uscita dall'ambiente): cancella tutte le chiavi e l'account,
+poi la variabile `GCP_READER_KEY_B64` nell'ambiente cloud.
+
+```bash
+for k in $(gcloud iam service-accounts keys list --iam-account "$SA" --managed-by user --format 'value(name)'); do
+  gcloud iam service-accounts keys delete "$k" --iam-account "$SA" --quiet
+done
+gcloud iam service-accounts delete "$SA"
+```
+
 ### Costi attesi (quote verificate a novembre 2026, ricontrolla le pagine ufficiali)
 
 - **Cloud Run**: il webhook usa la CPU sempre allocata, perché la foto si elabora dopo aver già risposto a Meta.
