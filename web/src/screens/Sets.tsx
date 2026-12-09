@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { api, cached, type CardSummary, type SeriesGroup, type SetBrief, type SetDetail } from "../api";
 import { date, plural, price } from "../format";
 import { go } from "../nav";
-import { CardGrid, Header, Icon, SetLogo, SortBar, type SortOption, Spinner, sortBy } from "../ui";
+import { CardGrid, cardRefs, Header, Icon, SetLogo, SortBar, type SortOption, Spinner, sortBy } from "../ui";
 
 const LANGS = [
   { id: "en", label: "Internazionali" },
@@ -145,6 +145,7 @@ function SetView({ lang, id }: { lang: string; id: string }) {
   if (!data) return <Spinner label="Carico il set…" />;
 
   const pctOwned = data.total ? Math.round((data.owned_unique / data.total) * 100) : 0;
+  const sectionRefs = cardRefs((data.sections ?? []).flatMap((sec) => cards.filter((c) => c.set_id === sec.id)));
   return (
     <>
       <div class="screen-head">
@@ -175,6 +176,7 @@ function SetView({ lang, id }: { lang: string; id: string }) {
       {cards.length === 0 && (
         <p class="muted pad">{q ? "Nessuna carta trovata nel set." : filter === "owned" ? "Non hai ancora carte di questo set." : "Hai tutte le carte del set!"}</p>
       )}
+      {/* Frecce della pagina carta: tutte le sezioni in fila, nell'ordine mostrato. */}
       {data.sections?.length ? data.sections.map((sec) => {
         const rows = cards.filter((c) => c.set_id === sec.id);
         if (!rows.length) return null;
@@ -182,7 +184,7 @@ function SetView({ lang, id }: { lang: string; id: string }) {
         return (
           <section class="set-section">
             <h2 class="section">{sec.name} <span class="muted small">{have}/{sec.total}</span></h2>
-            <CardGrid cards={rows} dimMissing={data.owned_unique > 0} hideSet />
+            <CardGrid cards={rows} list={sectionRefs} dimMissing={data.owned_unique > 0} hideSet />
           </section>
         );
       }) : <CardGrid cards={cards} dimMissing={data.owned_unique > 0} hideSet />}

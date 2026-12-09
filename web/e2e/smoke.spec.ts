@@ -122,7 +122,9 @@ test("ricerca: per nome e per numero/totale", async ({ page }) => {
   await noSideScroll(page);
 });
 
-test("espansioni: 30th Celebration è un set solo, con la Classic Collection come sezione", async ({ page }) => {
+test("espansioni: 30th Celebration è un set solo, con la Classic Collection come sezione", async ({ page, expected }) => {
+  // la pagina carta precarica le vicine, che nel catalogo finto non ci sono
+  expected.push(/^HTTP 404 GET \/api\/cards\/en\/30th-/);
   await signIn(page);
   await page.goto("/#/sets");
   const row = page.locator(".set-item", { hasText: "30th Celebration" });
@@ -133,6 +135,42 @@ test("espansioni: 30th Celebration è un set solo, con la Classic Collection com
   await expect(page.locator(".set-section")).toHaveCount(2);
   await expect(page.locator(".set-hero")).toContainText("1/191");
   await noSideScroll(page);
+  // Le frecce della pagina carta scorrono tutte le sezioni in fila: 161 carte del set, poi le 30 della Classic.
+  await page.locator(".set-section").nth(1).locator(".tile", { hasText: "Palkia" }).click();
+  await expect(page.locator(".card-pos")).toHaveText("183 di 191");
+  await page.getByRole("button", { name: "Chiudi" }).click();
+  await page.locator(".set-section").first().locator(".tile", { hasText: "090/" }).click();
+  await expect(page.locator(".card-pos")).toHaveText("90 di 191");
+});
+
+test("pagina carta: frecce, tasti e swipe nell'ordine della lista da cui è aperta", async ({ page, isMobile }) => {
+  await signIn(page);
+  await page.goto("/#/collection");
+  const tiles = page.locator(".grid .tile");
+  await expect(tiles.first()).toBeVisible();
+  const names = await page.locator(".grid .tile .tile-name").allTextContents();
+  const unique = [...new Set(names)];
+  await tiles.first().click();
+  const title = page.locator(".sheet-title");
+  await expect(title).toHaveText(names[0]);
+  await expect(page.locator(".card-pos")).toContainText(`1 di`);
+  await expect(page.getByRole("button", { name: "Carta precedente" })).toBeDisabled();
+  await page.getByRole("button", { name: "Carta successiva" }).click();
+  await expect(title).toHaveText(unique[1] === names[0] ? unique[2] : names[1]);
+  await expect(page.locator(".card-pos")).toContainText("2 di");
+  if (isMobile) {   // swipe verso destra: torna alla precedente
+    const box = (await page.locator(".hero").boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.locator(".sheet-body").dispatchEvent("touchstart", { touches: [{ identifier: 1, clientX: 60, clientY: y }] });
+    await page.locator(".sheet-body").dispatchEvent("touchend", { changedTouches: [{ identifier: 1, clientX: 260, clientY: y + 5 }] });
+  } else {
+    await page.keyboard.press("ArrowLeft");
+  }
+  await expect(page.locator(".card-pos")).toContainText("1 di");
+  await expect(title).toHaveText(names[0]);
+  // "Chiudi" torna alla collezione, non alla carta di prima
+  await page.getByRole("button", { name: "Chiudi" }).click();
+  await expect(page).toHaveURL(/#\/collection/);
 });
 
 test("export CSV dalla collezione", async ({ page }) => {

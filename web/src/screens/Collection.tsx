@@ -341,7 +341,8 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
       {items.length === 0 && <p class="muted pad">Nessuna carta con questi filtri.</p>}
       <div class="grid">
         {items.map((i) => (
-          <button class="tile" onClick={() => openCard(i.catalog_lang, i.card_id)}>
+          <button class="tile" onClick={() => openCard(i.catalog_lang, i.card_id,
+            items.map((x) => ({ lang: x.catalog_lang, id: x.card_id, image: x.image })))}>
             <div class="tile-img">
               <CardImage src={i.image} alt={i.name} sub={i.number_label} />
               <span class="lang-flag"><Flag code={i.lang} /></span>

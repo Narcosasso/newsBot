@@ -158,18 +158,21 @@ function FriendView({ id }: { id: number }) {
     else next[item.id] = { item, qty: 1 };
     set(next);
   };
-  const tileClick = (item: CollectionItem, mine: boolean) => {
-    if (!picking) return openCard(item.catalog_lang, item.card_id);
+  const tileClick = (item: CollectionItem, mine: boolean, shown: CollectionItem[]) => {
+    if (!picking) return openCard(item.catalog_lang, item.card_id,
+      shown.map((x) => ({ lang: x.catalog_lang, id: x.card_id, image: x.image })));
     mine ? toggle(give, setGive, item) : toggle(take, setTake, item);
   };
   const selected = Object.keys(take).length + Object.keys(give).length;
 
+  const shownOf = <T extends CollectionItem>(items: T[]) =>
+    items.filter((i) => !q || `${i.name} ${i.set_name ?? ""}`.toLowerCase().includes(q.toLowerCase()));
   const grid = (items: (CollectionItem & { i_have?: boolean; i_want?: boolean })[], mine: boolean, values = true) => (
     <div class="grid">
-      {items.filter((i) => !q || `${i.name} ${i.set_name ?? ""}`.toLowerCase().includes(q.toLowerCase())).map((i) => {
+      {shownOf(items).map((i, _, shown) => {
         const on = mine ? give[i.id] : take[i.id];
         return (
-          <button class={`tile ${on ? "picked" : ""}`} onClick={() => tileClick(i, mine)}>
+          <button class={`tile ${on ? "picked" : ""}`} onClick={() => tileClick(i, mine, shown)}>
             <div class="tile-img">
               <CardImage src={i.image} alt={i.name} />
               {i.quantity > 1 && <span class="qty">×{i.quantity}</span>}
