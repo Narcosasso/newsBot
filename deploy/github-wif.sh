@@ -17,7 +17,8 @@
 #   - aggiornare il servizio cardbot e il job cardbot-poll (Cloud Run Developer, solo su quei due);
 #   - avviare il job cardbot-poll con argomenti diversi, per le migrazioni del deploy (incluso in Cloud Run Developer);
 #   - farli girare con l'account cardbot-runtime (Service Account User, solo su quell'account).
-# Nessun permesso sul progetto, sui segreti o sul database. Solo il branch main di quel repository può usarlo.
+# Nessun permesso sul progetto, sui segreti o sul database. Solo i job del branch main di quel repository
+# nell'ambiente production (dopo la tua approvazione) possono usarlo.
 # Si può rilanciare: ciò che esiste già viene lasciato com'è.
 set -euo pipefail
 
@@ -64,8 +65,14 @@ else
 fi
 
 POOL_ID="projects/${NUMBER}/locations/global/workloadIdentityPools/${POOL}"
+# L'account del deploy lo può usare SOLO un job nell'ambiente "production" (quello che aspetta la tua approvazione):
+# il token di GitHub di quei job ha subject repo:<repository>:environment:production. Così l'approvazione vale
+# anche dal lato Google, non solo nel workflow.
 gc iam service-accounts add-iam-policy-binding "$DEPLOYER" --role roles/iam.workloadIdentityUser \
-  --member "principalSet://iam.googleapis.com/${POOL_ID}/attribute.repository_id/${GITHUB_REPO_ID}" >/dev/null
+  --member "principal://iam.googleapis.com/${POOL_ID}/subject/repo:${GITHUB_REPO}:environment:production" >/dev/null
+# Versioni precedenti di questo script davano l'accesso a qualunque job di main: lo tolgo, se c'è.
+gc iam service-accounts remove-iam-policy-binding "$DEPLOYER" --role roles/iam.workloadIdentityUser \
+  --member "principalSet://iam.googleapis.com/${POOL_ID}/attribute.repository_id/${GITHUB_REPO_ID}" >/dev/null 2>&1 || true
 
 # Ruolo personalizzato per spostare i tag delle immagini (deploy/proteggi-immagini.sh): creato, o riportato a questi
 # soli permessi se esiste già; se era stato cancellato (resta recuperabile per qualche giorno) viene ripristinato.

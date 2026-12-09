@@ -909,7 +909,16 @@ PROJECT_ID=cardbot-123456 GITHUB_REPO_ID=1222941256 ./deploy/notificatore.sh
 
 Crea `cardbot-notifier` con il solo ruolo *Cloud Run Jobs Executor With Overrides* sul job `cardbot-poll` e lo
 collega a GitHub con lo stesso pool di `github-wif.sh`. Poi imposta la variabile `GCP_NOTIFY_SA` che lo script
-stampa. Senza la variabile il riepilogo c'è lo stesso, solo senza notifica.
+stampa. Senza la variabile il riepilogo c'è lo stesso, solo senza notifica (e GitHub ti avvisa comunque che un
+deploy aspetta l'approvazione).
+
+**Rischio da accettare:** «argomenti diversi» vuol dire qualunque comando, eseguito con l'immagine già in produzione
+e l'account `cardbot-runtime` (quindi con accesso al database), e prima della tua approvazione. Lo possono usare solo
+i workflow su `main`, cioè codice già rivisto e mergiato; ma è un accesso più largo della sola notifica. Se preferisci
+non averlo, non lanciare lo script.
+
+L'account del deploy invece è legato all'ambiente `production`: Google lo concede solo ai job che hai approvato
+(`deploy/github-wif.sh`, da rilanciare una volta per passare dalla vecchia regola «qualunque job di main» a questa).
 
 **Prima del merge della PR che introduce tutto questo** (altrimenti i deploy si fermano o restano senza revisore):
 
@@ -917,7 +926,8 @@ stampa. Senza la variabile il riepilogo c'è lo stesso, solo senza notifica.
 2. *Settings > Actions > General* → «Allow GitHub Actions to create and approve pull requests»;
 3. ambiente `production`: secret `NEON_API_KEY` e variabile `NEON_PROJECT_ID` (senza, il backup fallisce e il
    deploy si ferma prima di toccare il database); *Prevent self-review* spento;
-4. facoltativo: `deploy/notificatore.sh` e variabile `GCP_NOTIFY_SA`.
+4. rilancia `deploy/github-wif.sh` (account del deploy legato all'ambiente `production`);
+5. facoltativo: `deploy/notificatore.sh` e variabile `GCP_NOTIFY_SA` (leggi il rischio sopra).
 
 Dopo il merge: `revisione` fra i check obbligatori del ruleset di `main`.
 
@@ -963,6 +973,8 @@ shred -u lettore.json                   # dopo aver copiato: shred -u lettore.b6
 
 Nell'ambiente cloud di Claude (menu dell'ambiente → *Edit* → variabili d'ambiente) crea `GCP_READER_KEY_B64` con il
 contenuto di `lettore.b64`, poi cancella anche quel file. La chiave non va mai in chat, nel repository o su GitHub.
+Le variabili dell'ambiente cloud sono salvate in chiaro (chi può modificare l'ambiente le vede): è il motivo per cui
+l'account può solo leggere, e per la rotazione ogni 90 giorni.
 
 **Rotazione ogni 90 giorni** (metti un promemoria nel calendario alla data di creazione + 90 giorni):
 

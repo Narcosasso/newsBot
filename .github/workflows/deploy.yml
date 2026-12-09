@@ -55,7 +55,8 @@ jobs:
         id: sum
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 deploy/riepilogo.py "${{ steps.prod.outputs.sha }}" "$GITHUB_SHA"
+          PROD_SHA: ${{ steps.prod.outputs.sha }}
+        run: python3 deploy/riepilogo.py "$PROD_SHA" "$GITHUB_SHA"
 
       - name: Account della notifica configurato?
         id: notify
@@ -65,19 +66,23 @@ jobs:
           if [ -n "$NOTIFY_SA" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"
           else echo "GCP_NOTIFY_SA non impostata: niente notifica prima dell'approvazione (deploy/notificatore.sh)."; fi
 
+      # Se l'account della notifica è configurato male, si salta la notifica: il deploy non deve fermarsi.
       - if: steps.notify.outputs.ok == '1'
+        id: notify-auth
+        continue-on-error: true
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_NOTIFY_SA }}
 
-      - if: steps.notify.outputs.ok == '1'
+      - if: steps.notify.outputs.ok == '1' && steps.notify-auth.outcome == 'success'
+        continue-on-error: true
         uses: google-github-actions/setup-gcloud@v2
 
       # Il comando cardbot.jobs.notify deve già esistere nell'immagine in produzione: al primo deploy che lo
       # introduce la notifica non parte (non blocca nulla).
       - name: Notifica push «deploy da approvare»
-        if: steps.notify.outputs.ok == '1'
+        if: steps.notify.outputs.ok == '1' && steps.notify-auth.outcome == 'success'
         continue-on-error: true
         run: |
           gcloud run jobs execute cardbot-poll --project "$PROJECT_ID" --region "$REGION" --async \
@@ -165,6 +170,10 @@ jobs:
         run: |
           PRIMA="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format json \
             | jq -r '.status.traffic | max_by(.percent // 0) | .revisionName')"
+          if [ -z "$PRIMA" ] || [ "$PRIMA" = null ]; then
+            echo "Non riesco a leggere la revisione attuale: non sposto il traffico (non saprei dove tornare)." >&2
+            exit 1
+          fi
           echo "PRIMA=$PRIMA" >> "$GITHUB_ENV"
           echo "Revisione con il traffico finora: $PRIMA"
           # Segnato prima: se il comando fallisce a metà, il ritorno alla revisione precedente scatta comunque.
@@ -202,7 +211,9 @@ jobs:
           if [ "${{ job.status }}" = "success" ]; then
             TITLE="Deploy riuscito"; BODY="Revisione ${REVISION:-?} attiva, smoke test superato."
           elif [ "${RIPRISTINATO:-}" = "1" ]; then
-            TITLE="Deploy fallito: traffico riportato indietro"; BODY="Smoke test fallito su ${REVISION:-?}: torna attiva ${PRIMA}."
+            TITLE="Deploy fallito: traffico riportato indietro"; BODY="Smoke test o spostamento falliti su ${REVISION:-?}: torna attiva ${PRIMA}."
+          elif [ "${TRAFFICO_SPOSTATO:-}" = "1" ]; then
+            TITLE="Deploy da controllare"; BODY="Traffico su ${REVISION:-?}, ma un passo dopo (o il ritorno indietro) è fallito. Guarda il run."
           else
             TITLE="Deploy fallito"; BODY="Il traffico è rimasto sulla revisione precedente. Guarda il run."
           fi

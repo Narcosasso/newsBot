@@ -5,8 +5,12 @@
 #   PROJECT_ID=cardbot-514522 GITHUB_REPO_ID=1222941256 ./deploy/notificatore.sh
 #
 # Il job «riepilogo» del workflow Deploy gira PRIMA della tua approvazione, quindi non usa l'account del deploy:
-# usa questo, che può SOLO avviare il job cardbot-poll con argomenti diversi (Cloud Run Jobs Executor With
-# Overrides, solo su quel job). Non può cambiare immagini, servizio, segreti o permessi.
+# usa questo, che può solo avviare il job cardbot-poll con argomenti diversi (Cloud Run Jobs Executor With
+# Overrides, solo su quel job). Non può cambiare immagini, servizio, job o permessi.
+# ATTENZIONE, rischio da accettare consapevolmente: "argomenti diversi" vuol dire qualunque comando, eseguito
+# dall'immagine già in produzione con l'account cardbot-runtime (database e segreti dell'app). Lo può usare
+# qualunque job di GitHub Actions su main del repository: quindi solo codice già entrato in main, cioè rivisto
+# e mergiato. Se non ti va, non lanciare questo script: avrai solo la notifica di GitHub per l'approvazione.
 # Alla fine stampa la variabile GCP_NOTIFY_SA da impostare su GitHub. Finché non la imposti, la notifica prima
 # dell'approvazione viene saltata (il deploy funziona lo stesso).
 # Si può rilanciare: ciò che esiste già viene lasciato com'è.

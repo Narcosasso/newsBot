@@ -12,7 +12,8 @@ name: Revisione
 # - prima dell'agente si cancellano dal checkout .claude/, CLAUDE.md, .mcp.json (impostazioni, hook e istruzioni
 #   scritti dalla PR) e l'agente carica solo le impostazioni utente (--setting-sources user);
 # - diff e log sono preparati da un passo normale: l'agente ha solo Read, Glob e Grep (niente shell, scrittura, rete);
-# - l'esito arriva come JSON strutturato e la review la scrive un passo normale, non l'agente;
+# - l'agente ha un token di GitHub in sola lettura; l'esito arriva come JSON strutturato e la review la scrive
+#   un job separato (l'unico con scrittura sulla PR), che non la pubblica se il testo sembra contenere credenziali;
 # - show_full_output e display_report spenti: nei log pubblici non finisce l'output dell'agente.
 #
 # Versione dell'azione: fissata a uno SHA di commit (README, «Revisione automatica» → come aggiornarla).
@@ -27,13 +28,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  revisione:
+  # L'agente: token di GitHub in sola lettura, nessun permesso di scrittura sulla PR.
+  analisi:
     if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
       contents: read
-      pull-requests: write   # solo per pubblicare la review
+    outputs:
+      verdict: ${{ steps.claude.outputs.structured_output }}
     env:
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -116,15 +119,33 @@ jobs:
             --disallowedTools "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task"
             --json-schema '{"type":"object","additionalProperties":false,"required":["decision","summary","findings","deploy_risks"],"properties":{"decision":{"type":"string","enum":["APPROVE","REQUEST_CHANGES"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["severity","file","issue"],"properties":{"severity":{"type":"string","enum":["bloccante","da valutare"]},"file":{"type":"string"},"issue":{"type":"string"}}}},"deploy_risks":{"type":"array","items":{"type":"string"}}}}'
 
+  # Pubblica la review: unico job con permesso di scrittura sulla PR, non esegue né legge codice della PR.
+  # È il check «revisione» obbligatorio: gira sempre (anche se l'analisi fallisce o è saltata) ed è verde solo
+  # con un'approvazione, così un check saltato non conta mai come superato.
+  revisione:
+    needs: analisi
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
       - name: Pubblica la review
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERDICT: ${{ steps.claude.outputs.structured_output }}
+          ANALISI: ${{ needs.analisi.result }}
+          VERDICT: ${{ needs.analisi.outputs.verdict }}
           REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 - <<'PY'
-          import json, os, subprocess, sys
+          import json, os, re, subprocess, sys
 
+          if os.environ["ANALISI"] != "success":
+              print(f"Analisi non riuscita ({os.environ['ANALISI']}): PR da fork, bozza o errore. Nessuna approvazione.",
+                    file=sys.stderr)
+              sys.exit(1)
           raw = os.environ.get("VERDICT") or ""
           try:
               v = json.loads(raw)
@@ -145,6 +166,14 @@ jobs:
           lines += ["<!-- /rischi-deploy -->", "",
                     f"_Revisore: anthropics/claude-code-action v1.0.285 sul commit {os.environ['HEAD_SHA'][:7]}._"]
           body = "\n".join(lines)
+          # Ultima difesa: se il testo sembra contenere una credenziale (es. per istruzioni nascoste nella PR),
+          # niente review pubblica.
+          SECRET_RE = re.compile(r"sk-ant-|gh[pousr]_[A-Za-z0-9]{20}|github_pat_|-----BEGIN|AIza[0-9A-Za-z_-]{30}|"
+                                 r"npg_[A-Za-z0-9]{10}|postgres(ql)?://[^\s]*@|xox[abp]-|ya29\.")
+          if SECRET_RE.search(body):
+              print("Il testo della review sembra contenere una credenziale: non la pubblico. Controlla la PR a mano.",
+                    file=sys.stderr)
+              sys.exit(1)
           if "- nessuno" in lines:   # il riepilogo del deploy non conta "nessuno" come rischio
               body = body.replace("<!-- rischi-deploy -->\n- nessuno\n", "<!-- rischi-deploy -->\nnessuno\n")
           with open("review.md", "w", encoding="utf-8") as f:
