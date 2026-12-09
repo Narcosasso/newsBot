@@ -175,7 +175,17 @@ function SetView({ lang, id }: { lang: string; id: string }) {
       {cards.length === 0 && (
         <p class="muted pad">{q ? "Nessuna carta trovata nel set." : filter === "owned" ? "Non hai ancora carte di questo set." : "Hai tutte le carte del set!"}</p>
       )}
-      <CardGrid cards={cards} dimMissing={data.owned_unique > 0} hideSet />
+      {data.sections?.length ? data.sections.map((sec) => {
+        const rows = cards.filter((c) => c.set_id === sec.id);
+        if (!rows.length) return null;
+        const have = data.cards.filter((c) => c.set_id === sec.id && c.owned).length;
+        return (
+          <section class="set-section">
+            <h2 class="section">{sec.name} <span class="muted small">{have}/{sec.total}</span></h2>
+            <CardGrid cards={rows} dimMissing={data.owned_unique > 0} hideSet />
+          </section>
+        );
+      }) : <CardGrid cards={cards} dimMissing={data.owned_unique > 0} hideSet />}
     </>
   );
 }

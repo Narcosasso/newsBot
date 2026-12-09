@@ -29,6 +29,10 @@ const SHOTS: Shot[] = [
   } },
   { name: "novita", open: go("#/novita", ".news-row") },
   { name: "espansioni", open: go("#/sets", ".screen-head h1") },
+  { name: "set-30th", open: async (page) => {
+    await go("#/sets/en/30th", ".set-hero h1")(page);
+    await page.getByRole("heading", { name: /^Classic Collection/ }).scrollIntoViewIfNeeded();
+  } },
   { name: "pokedex", open: go("#/dex", ".screen-head h1") },
   { name: "amici", open: go("#/friends", ".list-row") },
   { name: "scambio", open: async (page) => {

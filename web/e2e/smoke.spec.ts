@@ -122,6 +122,19 @@ test("ricerca: per nome e per numero/totale", async ({ page }) => {
   await noSideScroll(page);
 });
 
+test("espansioni: 30th Celebration è un set solo, con la Classic Collection come sezione", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/#/sets");
+  const row = page.locator(".set-item", { hasText: "30th Celebration" });
+  await expect(row).toContainText("191 carte");
+  await expect(page.getByText("30th Classic Collection")).toHaveCount(0);
+  await row.click();
+  await expect(page.getByRole("heading", { name: /^Classic Collection/ })).toContainText("1/30");
+  await expect(page.locator(".set-section")).toHaveCount(2);
+  await expect(page.locator(".set-hero")).toContainText("1/191");
+  await noSideScroll(page);
+});
+
 test("export CSV dalla collezione", async ({ page }) => {
   await signIn(page);
   await page.goto("/#/collection");
