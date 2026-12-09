@@ -176,7 +176,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    from cardbot.logs import setup_logging
+    setup_logging(logging.INFO)
 
     s = get_settings()
     sessions = make_session_factory(make_engine(s.database_url))

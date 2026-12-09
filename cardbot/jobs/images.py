@@ -49,7 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cardbot.jobs.images")
     parser.add_argument("--repair", action="store_true", help="cerca di nuovo le foto mancanti")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    from cardbot.logs import setup_logging
+    setup_logging(logging.WARNING)
     s = get_settings()
     sessions = make_session_factory(make_engine(s.database_url))
     before = missing(sessions)

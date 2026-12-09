@@ -594,6 +594,15 @@ Lo script, rilanciabile:
 In *WhatsApp → Configuration → Webhook* sostituisci il Callback URL (quello del tunnel locale) con l'URL stampato,
 stesso verify token, *Verify and save*, campo **messages** sottoscritto. Poi scrivi *aiuto* al bot.
 
+### Log senza segreti
+
+Servizio e job scrivono i log con `cardbot.logs.setup_logging()`. Le richieste HTTP di httpx compaiono solo
+quando falliscono (livello WARNING), e un filtro maschera con `***` i segreti in ogni riga, accessi di uvicorn
+compresi: `key=`, `token=`, `access_token=`, `hub.verify_token=`, `Authorization: Bearer …`, `x-goog-api-key`.
+La chiave di Google Vision (`GOOGLE_VISION_API_KEY`, solo in locale) va nell'intestazione `x-goog-api-key`,
+mai nell'indirizzo. Il log delle richieste di Cloud Run, che non passa dall'app, registra comunque l'indirizzo
+completo: la verifica del webhook Meta (`hub.verify_token`) ci finisce una volta, quando colleghi il webhook.
+
 ### Se il bot non risponde
 
 Leggi i log del webhook:

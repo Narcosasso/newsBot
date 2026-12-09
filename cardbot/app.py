@@ -22,6 +22,7 @@ from cardbot.prices.service import PriceService
 from cardbot.push import PushSender
 from cardbot.recognition.matcher import CardMatcher
 from cardbot.recognition.quota import QuotaReader
+from cardbot.logs import setup_logging
 from cardbot.recognition.readers import make_reader
 from cardbot.schema import SchemaCheck
 from cardbot.whatsapp.client import WhatsAppClient
@@ -29,7 +30,7 @@ from cardbot.whatsapp.webhook import InboundEvent, parse_events, verify_signatur
 
 log = logging.getLogger("cardbot")
 # Su Cloud Run si legge solo ciò che finisce sullo standard output: mostriamo anche i messaggi INFO del bot.
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+setup_logging()
 
 
 @dataclass

@@ -94,7 +94,8 @@ async def test_reader_uses_the_service_account_token_on_cloud_run():
 async def test_reader_with_api_key_for_local_use():
     route = respx.post(ANNOTATE_URL).mock(return_value=_annotate(GENGAR_EN))
     result = await GoogleVisionReader(api_key="k").read_card(b"x")
-    assert result.number == "154" and route.calls.last.request.url.params["key"] == "k"
+    assert result.number == "154" and route.calls.last.request.headers["x-goog-api-key"] == "k"
+    assert "key" not in route.calls.last.request.url.params
 
 
 @respx.mock
