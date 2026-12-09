@@ -84,7 +84,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", action="store_true", help="solo l'elenco delle carte senza corrispondenza")
     parser.add_argument("--force", action="store_true", help="legge i prezzi anche se la lettura è recente")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    from cardbot.logs import setup_logging
+    setup_logging(logging.INFO)
     s = get_settings()
     sessions = make_session_factory(make_engine(s.database_url))
     if not args.report:
