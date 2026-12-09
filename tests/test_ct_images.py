@@ -178,6 +178,7 @@ async def test_chain_uses_cardtrader_after_the_other_sources(sessions, monkeypat
             return None
 
     monkeypatch.setattr(images, "resolver", Nothing())
+    monkeypatch.setattr(ct_images.time, "monotonic", lambda: 5.0)   # macchina accesa da pochi secondi (come in CI)
     monkeypatch.setattr(ct_images, "index", ct_images.CtImageIndex())
     ct_images.index.bind(sessions)
     catalog = NoPhotoCatalog()

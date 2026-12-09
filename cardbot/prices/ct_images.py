@@ -212,17 +212,17 @@ class CtImageIndex:
     def __init__(self) -> None:
         self._sessions: sessionmaker[Session] | None = None
         self._map: dict[int, int] = {}
-        self._loaded = 0.0
+        self._loaded: float | None = None   # None = da rileggere (monotonic può partire da 0 su una macchina appena accesa)
 
     def bind(self, sessions: sessionmaker[Session]) -> None:
         self._sessions = sessions
         self.invalidate()
 
     def invalidate(self) -> None:
-        self._loaded = 0.0
+        self._loaded = None
 
     def _refresh(self) -> None:
-        if self._sessions is None or time.monotonic() - self._loaded < INDEX_TTL:
+        if self._sessions is None or (self._loaded is not None and time.monotonic() - self._loaded < INDEX_TTL):
             return
         try:
             with self._sessions() as session:
