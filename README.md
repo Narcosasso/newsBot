@@ -917,8 +917,14 @@ e l'account `cardbot-runtime` (quindi con accesso al database), e prima della tu
 i workflow su `main`, cioè codice già rivisto e mergiato; ma è un accesso più largo della sola notifica. Se preferisci
 non averlo, non lanciare lo script.
 
-L'account del deploy invece è legato all'ambiente `production`: Google lo concede solo ai job che hai approvato
-(`deploy/github-wif.sh`, da rilanciare una volta per passare dalla vecchia regola «qualunque job di main» a questa).
+L'account del deploy invece va legato all'ambiente `production`, così Google lo concede solo ai job che hai
+approvato. In due tempi, perché il confronto del subject distingue le maiuscole e un errore fermerebbe i deploy:
+
+1. rilancia `deploy/github-wif.sh` (come sempre): aggiunge la regola per
+   `repo:Narcosasso/newsBot:environment:production` e lascia, per ora, quella vecchia (qualunque job di `main`);
+2. al primo deploy, nel riepilogo del run (passo «Identità del token GitHub») c'è il subject vero: se coincide
+   carattere per carattere con quello sopra, rilancia con `SOLO_PRODUCTION=1` per togliere la regola vecchia.
+   Se il tuo ambiente si chiama diversamente (es. `Production`), aggiungi `GITHUB_ENVIRONMENT=Production`.
 
 **Prima del merge della PR che introduce tutto questo** (altrimenti i deploy si fermano o restano senza revisore):
 
@@ -926,7 +932,7 @@ L'account del deploy invece è legato all'ambiente `production`: Google lo conce
 2. *Settings > Actions > General* → «Allow GitHub Actions to create and approve pull requests»;
 3. ambiente `production`: secret `NEON_API_KEY` e variabile `NEON_PROJECT_ID` (senza, il backup fallisce e il
    deploy si ferma prima di toccare il database); *Prevent self-review* spento;
-4. rilancia `deploy/github-wif.sh` (account del deploy legato all'ambiente `production`);
+4. rilancia `deploy/github-wif.sh` (primo dei due tempi sopra; il secondo dopo il primo deploy);
 5. facoltativo: `deploy/notificatore.sh` e variabile `GCP_NOTIFY_SA` (leggi il rischio sopra).
 
 Dopo il merge: `revisione` fra i check obbligatori del ruleset di `main`.

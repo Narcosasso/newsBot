@@ -103,6 +103,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Il subject che Google confronta con deploy/github-wif.sh (maiuscole comprese). Stampa solo i claim,
+      # da un token con un'audience diversa (inutilizzabile con Google) e mascherato: mai il token.
+      - name: Identità del token GitHub
+        run: |
+          TOKEN="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=cardbot-diagnostica" | jq -r .value)"
+          echo "::add-mask::$TOKEN"
+          printf '%s' "$TOKEN" | cut -d. -f2 | python3 -c '
+          import base64, json, os, sys
+          s = sys.stdin.read().strip()
+          c = json.loads(base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)))
+          lines = [k + ": " + str(c.get(k)) for k in ("sub", "repository", "environment", "ref")]
+          print("\n".join(lines))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("Subject del token GitHub: `" + str(c.get("sub")) + "`\n")
+          '
+
       - id: auth
         uses: google-github-actions/auth@v2
         with:
