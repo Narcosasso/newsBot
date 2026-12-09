@@ -836,8 +836,8 @@ anche a mano (*Actions > Deploy > Run workflow*). Si può rilanciare: aggiorna c
 ### Revisione automatica e merge
 
 Ogni PR viene rivista da un agente separato, che non l'ha scritta: `.github/workflows/review.yml` usa
-[`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) con la chiave `ANTHROPIC_API_KEY`
-(secret del repository). L'agente legge solo il diff e i file (nessun comando, nessuna scrittura) e controlla segreti
+[`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) con il token dell'abbonamento
+Claude, `CLAUDE_CODE_OAUTH_TOKEN` (secret del repository, creato con `claude setup-token`; nessuna chiave API). L'agente legge solo il diff e i file (nessun comando, nessuna scrittura) e controlla segreti
 e dati veri nel repository pubblico, segreti nei log, migrazioni, permessi e sicurezza. L'esito diventa una review di
 `github-actions[bot]` (approvazione o richiesta di modifiche, con i **rischi per il deploy** in una sezione a parte)
 e il check `revisione`, verde solo se approva.
@@ -845,10 +845,13 @@ e il check `revisione`, verde solo se approva.
 - Il workflow parte con `pull_request_target`: la sua definizione e il passo che pubblica la review vengono sempre
   da `main`, quindi una PR non può modificare il revisore per approvarsi. Il codice della PR viene solo letto.
   Conseguenza: una PR che modifica `review.yml` viene rivista con la versione di `main`; la nuova vale dalla PR dopo.
-- Le PR da fork non vengono riviste (niente chiave per codice di terzi).
+- Le PR da fork non vengono riviste (niente token per codice di terzi).
 - Nei log pubblici non finisce l'output dell'agente (`show_full_output` e `display_report` spenti).
-- Costo: la chiave API si paga a consumo, a parte rispetto all'abbonamento Claude. Tienila in un workspace della
-  console Anthropic con un limite di spesa mensile basso.
+- Costo: nessuno a consumo, le revisioni usano i limiti d'uso dell'abbonamento Claude (come una sessione di
+  Claude Code). Se i limiti sono esauriti la revisione fallisce e la PR resta ferma finché non si rilancia.
+- Il token vale circa un anno: quando scade (revisione rossa per autenticazione) rigeneralo con
+  `claude setup-token` e aggiorna il secret. Se pensi che sia uscito, revocalo dalle impostazioni dell'account
+  Claude e creane uno nuovo. Sta solo nei secret di GitHub: mai in chat, nel repository o nei log.
 
 Quando il revisore approva, Claude attiva l'auto-merge (squash) con l'account del proprietario: la PR entra in `main`
 appena `pytest`, `smoke` e `revisione` sono verdi, e il merge fa partire il deploy (un merge fatto da
