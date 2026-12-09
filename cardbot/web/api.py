@@ -10,7 +10,7 @@ from collections import deque
 from datetime import timedelta
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -22,9 +22,11 @@ from cardbot.langs import LANGS
 from cardbot.recognition.quota import bump_user, user_usage
 from cardbot.recognition.vision import VisionError
 from cardbot.web.cards import card_detail, card_image, card_label, graded_detail
-from cardbot.web.analysis import _history, card_analysis
+from cardbot.prices.ct_prices import history as ct_history
+from cardbot.web.history import cardmarket_history
 from cardbot.web.browse import add_browse_routes, owned_by_card
 from cardbot.web.friends_api import add_friend_routes
+from cardbot.web.news_api import add_news_routes
 from cardbot.web.push_api import add_push_routes
 from cardbot.web.collections_api import add_collection_routes, owned_for
 from cardbot.web.custom_images import add_custom_image_routes, apply_custom, custom_map
@@ -189,16 +191,19 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
                      c=Depends(container)) -> dict[str, Any]:
         return await graded_detail(c.prices, c.fx, lang, card_id, variant)
 
-    @router.get("/cards/{lang}/{card_id}/analysis")
-    async def analysis(lang: str, card_id: str, variant: str = "holo", user: User = Depends(current_user),
-                       session: Session = Depends(db), c=Depends(container)) -> dict[str, Any]:
-        return await card_analysis(session, c.catalog, c.prices, lang, card_id, variant)
+    @router.get("/cardtrader/{id_product}")
+    def cardtrader_history(id_product: int, lang: str = "it", variant: str = "holo", condition: str = "NM",
+                           zero: bool = True, metric: str = "median", period: str = Query("1M", alias="range"),
+                           user: User = Depends(current_user), session: Session = Depends(db)) -> dict[str, Any]:
+        """Prezzi CardTrader salvati dal job: lingua di stampa, condizione (scala CardTrader), Zero o altri venditori."""
+        return ct_history(session, id_product, lang, condition, variant == "reverse", zero,
+                          "low" if metric == "low" else "median", period)
 
     @router.get("/price-history/{id_product}")
     def price_history(id_product: int, near: float = 0, user: User = Depends(current_user),
                       session: Session = Depends(db)) -> dict[str, Any]:
         """Prezzi giornalieri salvati dal job (carte in collezione e seguite)."""
-        return {"points": [{"day": d.isoformat(), "price": v} for d, v in _history(session, id_product, near)]}
+        return {"points": [{"day": d.isoformat(), "price": v} for d, v in cardmarket_history(session, id_product, near)]}
 
     # --- scansione ------------------------------------------------------------------------------------
 
@@ -287,6 +292,7 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
     add_custom_image_routes(router, current_user, db, container)
     add_browse_routes(router, current_user, db, container)
     add_push_routes(router, current_user, db, container)
+    add_news_routes(router, current_user, db)
     add_friend_routes(router, current_user, db, container, start_session, guard)
     return router
 

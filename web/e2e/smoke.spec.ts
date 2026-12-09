@@ -92,6 +92,21 @@ test("pagina carta: prezzi e numero; carta inesistente", async ({ page, expected
   await expect(page.getByRole("button", { name: "Usa una tua foto" })).toBeVisible();
   await noSideScroll(page);
 
+  // Andamento CardTrader: mediana Zero, lingua della mia copia (italiano), Near Mint, periodo 1M.
+  const ct = page.locator(".ct-panel");
+  await expect(ct.locator("h2")).toHaveText("Andamento su CardTrader");
+  await expect(ct.locator(".ct-now b")).toHaveText(/306,50/);
+  await expect(ct).toContainText("Mediana delle offerte CardTrader Zero · Italiano · Near Mint");
+  await expect(ct.locator(".ct-since")).toContainText("Storico disponibile dal");
+  await ct.getByRole("radio", { name: "1G" }).click();
+  await expect(ct.locator(".ct-since")).toHaveCount(0);
+  await expect(ct.locator(".ct-change")).toContainText("+");
+  await ct.getByRole("radio", { name: "Non Zero" }).click();
+  await expect(ct.locator(".ct-now b")).toHaveText(/286,50/);
+  await ct.getByRole("radio", { name: "Minimo" }).click();
+  await expect(ct.locator(".ct-now b")).toHaveText(/261,00/);
+  await noSideScroll(page);
+
   await page.goto("/#/card/en/nope-999");
   await expect(page.getByRole("button", { name: "Cerca una carta" })).toBeVisible();
 });
@@ -173,4 +188,23 @@ test("notifiche: pulsante per inviare una notifica di prova", async ({ page }) =
   await page.getByRole("button", { name: "Invia notifica di prova" }).click();
   await expect(page.getByText(/Inviata: dovrebbe arrivare tra qualche secondo/)).toBeVisible();
   expect(tests).toBe(1);
+});
+
+test("novità: avvisi di prezzo e lista desideri, anche se la notifica non è arrivata", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/#/collection");
+  const bell = page.getByRole("button", { name: /^Novità/ });
+  await expect(bell).toHaveAccessibleName("Novità (ce ne sono di nuove)");
+  await bell.click();
+  await expect(page).toHaveURL(/#\/novita$/);
+  await expect(page.getByRole("heading", { name: "Novità" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Oggi" })).toBeVisible();
+  await expect(page.getByText(/notifica non arrivata/)).toBeVisible();
+  await expect(page.getByText("−20,0%").or(page.getByText("-20,0%")).first()).toBeVisible();
+  await expect(page.getByText("Pikachu")).toBeVisible();
+  await expect(page.getByText("Bulbasaur")).toHaveCount(0);    // oltre i 60 giorni
+  await noSideScroll(page);
+  await page.getByRole("button", { name: "Chiudi" }).click();
+  await expect(page).toHaveURL(/#\/collection$/);
+  await expect(page.getByRole("button", { name: "Novità", exact: true })).toBeVisible();  // pallino spento
 });

@@ -9,7 +9,8 @@ In alternativa scrivi codice set e numero (es. *MEW 006*): gratis, senza foto.
 ## Cosa dicono davvero i prezzi
 
 Il bot usa solo **fonti gratuite**: i prezzi Cardmarket e TCGplayer inclusi nel catalogo
-[TCGdex](https://tcgdex.dev). Sono aggiornati una volta al giorno.
+[TCGdex](https://tcgdex.dev), aggiornati una volta al giorno, e, se hai un token, le offerte
+[CardTrader](https://www.cardtrader.com) **per lingua e condizione**, lette ogni 6 ore.
 
 | Lingua | Cosa mostra | Specifico della lingua? |
 |---|---|---|
@@ -17,13 +18,54 @@ Il bot usa solo **fonti gratuite**: i prezzi Cardmarket e TCGplayer inclusi nel 
 | ENG (in più) | TCGplayer: market e low in USD (mercato USA, quasi solo carte inglesi) | Sì, indicativamente |
 | JAP | Cardmarket del prodotto giapponese | **Sì**: le carte giapponesi sono prodotti separati |
 | KOR, CIN | Nessun prezzo: non esistono fonti gratuite | — |
+| **CardTrader** (facoltativo) | Minimo, mediana e numero di offerte per lingua, condizione e reverse, con le offerte **CardTrader Zero** separate dalle altre | **Sì**: CardTrader filtra le offerte per lingua |
 | **PSA 10** (facoltativo) | [PokemonPriceTracker](https://www.pokemonpricetracker.com): prezzo di mercato, mediana e numero di vendite eBay e Fanatics Collect negli USA, in dollari | Della stampa inglese (o giapponese per le carte giapponesi) |
 
 Se fotografi una carta inglese e chiedi *jap* (o viceversa), il bot cerca la carta equivalente nell'altro
 catalogo (stesso Pokémon, illustratore e PS) e la segnala come **equivalente stimato**.
 
 L'API ufficiale di Cardmarket non accetta nuove registrazioni e le pagine del sito bloccano le richieste
-automatiche: per questo il bot non legge le inserzioni per lingua.
+automatiche: per questo il bot non legge le inserzioni Cardmarket per lingua. Il prezzo per lingua arriva da
+CardTrader (sotto).
+
+### Prezzi CardTrader per lingua
+
+Con `CARDTRADER_TOKEN` impostato, il job legge l'[API CardTrader](https://www.cardtrader.com/docs/api/full/reference)
+(**solo chiamate GET**: il token dà accesso completo all'account, quindi niente carrello, acquisti o inserzioni,
+nemmeno nei test).
+
+- **Carta → blueprint**: ogni carta CardTrader (*blueprint*) riporta l'id del prodotto Cardmarket; la mappa è salvata
+  nelle tabelle `ct_expansions` e `ct_blueprints` (migrazione 0010). Il catalogo si scarica una volta, fino a 300
+  espansioni per giro (il primo completo richiede circa 3 giri), poi si aggiorna: le 15 espansioni più recenti ogni
+  giorno, le altre ogni 30 giorni.
+- **Prezzi**: una richiesta per espansione e lingua, solo per le espansioni in cui hai carte, desideri o carte
+  seguite. Per ogni carta, lingua, condizione e reverse salva minimo, mediana e numero di offerte, separando le offerte
+  **CardTrader Zero** (venditori che spediscono tramite l'hub CardTrader) dalle altre. Esclude offerte gradate,
+  firmate, alterate, prima edizione e in valute diverse dall'euro.
+- **Storico**: una lettura ogni 6 ore (il job salta CardTrader se l'ultima lettura ha meno di 5 ore). Dopo 7 giorni le
+  letture di un giorno diventano un solo valore: minimo dei minimi, mediana delle mediane, media del numero di offerte.
+  I valori giornalieri più vecchi di 400 giorni si cancellano (il grafico arriva a 1 anno): lo spazio occupato resta
+  limitato, circa 250 byte per riga con gli indici.
+- **Spazio e memoria**: si salvano solo le carte in collezione, nei desideri o seguite, non tutta l'espansione. La
+  risposta di un'espansione grande (es. Surging Sparks in italiano, 57.000 offerte) occupa circa 300 MB in memoria
+  mentre si legge: le espansioni si leggono una alla volta e il job, con 1 GiB, resta sotto i 450 MB.
+- **Limiti** (documentazione ufficiale): 200 richieste ogni 10 secondi in totale e 1 al secondo su
+  `/marketplace/products`. Il client li rispetta entrambi e su 429 riprova dopo `Retry-After` o con attesa crescente
+  (2, 4, 8… s, al massimo 60 s, 5 tentativi). Un errore di CardTrader non fa fallire il job.
+- Le condizioni Cardmarket della tua copia diventano quelle CardTrader così: MT→Mint, NM→Near Mint,
+  EX→Slightly Played, GD→Moderately Played, LP e PL→Played, PO→Poor.
+
+Carte che non trovano corrispondenza su CardTrader (collezione, lista desideri e carte seguite), con il motivo:
+
+```bash
+python -m cardbot.jobs.cardtrader --report
+```
+
+```bash
+gcloud run jobs execute cardbot-poll --region europe-west1 --wait --args=python,-m,cardbot.jobs.cardtrader,--report
+```
+
+`python -m cardbot.jobs.cardtrader --force` legge i prezzi subito, anche se l'ultima lettura è recente.
 
 ## Come funziona
 
@@ -110,10 +152,12 @@ python -m cardbot.jobs.poll
   il server risponde 304 e non si scarica nulla. È una sola richiesta al giorno, qualunque sia il numero di carte
   tracciate.
 - Se il file non è raggiungibile ripiega su TCGdex (una richiesta per carta, con limite al secondo).
-- È schedulato **due volte al giorno, alle 04:00 e alle 14:00 ora italiana**. Lanciarlo più spesso non crea doppioni.
-  Cardmarket rigenera i suoi prezzi una sola volta al giorno (verso le 03:00): il controllo delle 04:00 li legge;
-  quello delle 14:00 aggiorna i PSA 10 (2 crediti PokemonPriceTracker per carta seguita), ritenta gli avvisi non
-  partiti e fa da riserva se il primo non è andato a buon fine. Orari diversi: `SCHEDULE="0 4,14 * * *"`.
+- È schedulato **ogni 6 ore, alle 04, 10, 16 e 22 ora italiana**. Lanciarlo più spesso non crea doppioni.
+  Cardmarket rigenera i suoi prezzi una sola volta al giorno (verso le 03:00): il controllo delle 04:00 li legge, gli
+  altri trovano il file invariato (304) e servono per CardTrader, per ritentare gli avvisi non partiti e come
+  riserva. I PSA 10 si aggiornano al massimo una volta ogni 20 ore (2 crediti PokemonPriceTracker per carta seguita).
+  Orari diversi: `SCHEDULE="0 4,10,16,22 * * *"`. Dopo aver aggiornato da una versione precedente rilancia
+  `./deploy/gcp.sh schedule` per passare da 2 a 4 giri al giorno.
 - `--dry-run` mostra cosa notificherebbe senza salvare né inviare; `--force` rielabora anche un file già visto.
 - Alla fine controlla le foto: toglie quelle di riserva che sono in realtà il retro di una carta e cerca di nuovo
   quelle mancanti (fino a 300 carte per giro). Una foto che non si riesce a verificare non viene mai tolta.
@@ -194,8 +238,14 @@ Cosa fa oggi (fase 1):
   originale si cercano per nome nel set collegato (es. 30th Classic Collection). Prima di salvare mostra l'anteprima;
   poi le carte che mancano vanno nella lista desideri e le altre del set in collezione (1 copia, lingua a scelta).
   Le carte che hai già non vengono toccate, e ripetere l'import non crea doppioni;
-- ogni notte il job salva il prezzo di tutte le carte in collezione e di quelle seguite (storico per i grafici e
-  per l'analisi). Espansioni, Pokédex e scanner dal vivo arrivano nelle prossime fasi;
+- ogni notte il job salva il prezzo di tutte le carte in collezione e di quelle seguite (storico per i grafici);
+- **Andamento CardTrader** nella pagina carta: grafico con i periodi 1G, 1S, 1M, 6M, 1A, prezzo attuale, variazione
+  del periodo e numero di offerte. Di default mostra la **mediana CardTrader Zero** nella lingua e nella condizione
+  della tua copia (Near Mint se non ce l'hai); puoi passare al minimo, alle offerte non Zero, a un'altra lingua o
+  condizione. Se lo storico non copre il periodo scelto il grafico dice «Storico disponibile dal …»;
+- **Novità**: la campanella in Collezione apre gli avvisi degli ultimi 60 giorni (prezzi cambiati delle carte seguite
+  e carte della lista desideri scese sotto il tuo prezzo), con l'esito della notifica: così un avviso non si perde se
+  la notifica non arriva. Il pallino rosso indica avvisi nuovi dall'ultima apertura; toccare una notifica apre Novità;
 - **Espansioni**: tutti i set divisi per serie (internazionali, giapponesi, cinesi), dalla più recente; per ogni set
   le carte che possiedi e la percentuale di completamento; nel set, filtro tutte / le mie / mancanti (in grigio);
 - **Pokédex**: i 1025 Pokémon (nomi e numeri da PokéAPI) con quante carte hai di ciascuno, filtri per generazione e
@@ -242,32 +292,7 @@ Cosa fa oggi (fase 1):
     vostre collezioni (e spariscono dalla lista desideri). *Annulla* entro 14 giorni riporta tutto com'era.
     Ogni passaggio arriva come notifica push. L'app non gestisce soldi né spedizioni;
   - gli amici non usano il bot WhatsApp (solo notifiche dell'app), hanno 150 letture di foto al mese a testa
-    (`VISION_FRIEND_LIMIT`) e niente avvisi PSA 10 (i crediti gratuiti sono condivisi);
-- **Tengo o vendo?** (nella scheda carta, tasto *Analizza questa carta*): verdetto (Tieni / Neutrale / Valuta di
-  vendere / Vendi / Valore basso), probabilità stimata che fra 30 giorni la carta valga meno di oggi, intervallo
-  di prezzo probabile, e i motivi uno per uno.
-
-### Come funziona l'analisi «Tengo o vendo?»
-
-Fonti, tutte gratuite: le medie Cardmarket della carta (oggi, ieri, 7 e 30 giorni, prezzo minimo), lo storico
-giornaliero salvato da PokeVault, e due file pubblici di Cardmarket scaricati dal job notturno: l'elenco prodotti
-(espansione, data di uscita, ristampe della stessa carta) e il listino prezzi, da cui si calcola ogni giorno
-l'andamento di tutte le espansioni (variazione mediana delle carte da almeno 0,50 €).
-
-Segnali, ognuno con un punteggio da −1 a +1 e un peso: andamento rispetto alla media dei 30 e dei 7 giorni, picchi
-improvvisi, tendenza dello storico PokeVault, offerta (prezzo minimo rispetto a quello di mercato), andamento del
-set e confronto con la carta, età del set (nei primi mesi di solito i prezzi scendono, i set vecchi tendono a
-salire), ristampe recenti. La media pesata dà la variazione attesa a 30 giorni; con la volatilità stimata diventa
-una probabilità, avvicinata al 50% quando i dati sono pochi (l'affidabilità è indicata: bassa / media / alta).
-È una stima statistica trasparente, non una previsione né un consiglio finanziario. Il codice è in
-`cardbot/analysis/engine.py`.
-
-Dopo il primo deploy con l'analisi, per avere subito i dati dei set senza aspettare la notte:
-
-```bash
-PROJECT_ID=cardbot-123456   # il tuo progetto
-gcloud --project "$PROJECT_ID" run jobs execute cardbot-poll --region europe-west1 --args="job,--force" --wait
-```
+    (`VISION_FRIEND_LIMIT`) e niente avvisi PSA 10 (i crediti gratuiti sono condivisi).
 
 ### Attivarla
 
@@ -439,11 +464,16 @@ cardbot/
 ├── recognition/text_query.py # parsing di "MEW 006 reverse ita jap"
 ├── prices/                # quotazioni per lingua e scelta dei campi per variante
 ├── prices/graded.py       # prezzi PSA 10 (PokemonPriceTracker)
+├── prices/cardtrader.py   # client CardTrader (solo GET, limiti di richieste, retry su 429)
+├── prices/ct_catalog.py   # mappa carta -> blueprint e carte senza corrispondenza
+├── prices/ct_prices.py    # snapshot per lingua/condizione, accorpamento giornaliero, storico per il grafico
 ├── alerts/rules.py        # soglie e confronto (logica pura)
 ├── alerts/tracking.py     # carte seguite e prezzi sorvegliati
 ├── alerts/outbox.py       # snapshot, notifiche idempotenti, invio a digest come notifica push dell'app
 ├── alerts/sources.py      # price guide Cardmarket (ETag) e fallback TCGdex
-├── jobs/poll.py           # job giornaliero
+├── jobs/poll.py           # job ogni 6 ore (Cardmarket, CardTrader, PSA 10, avvisi)
+├── jobs/cardtrader.py     # catalogo e prezzi CardTrader; --report per le carte senza corrispondenza
+├── web/news_api.py        # pagina Novità dell'app
 ├── whatsapp/              # client Cloud API e parsing dei webhook
 ├── langs.py               # parsing "ita, eng, jap"
 ├── db.py                  # SQLAlchemy (SQLite in locale, Postgres in produzione)
@@ -461,7 +491,7 @@ Architettura:
 | Pezzo | Servizio | Note |
 |---|---|---|
 | Webhook WhatsApp + app PokeVault | **Cloud Run service** `cardbot` | URL HTTPS pubblico incluso, scala a zero, max 1 istanza |
-| Controllo prezzi giornaliero | **Cloud Run job** `cardbot-poll` | stessa immagine, avviato da Cloud Scheduler alle 04:00 e alle 14:00 (Europe/Rome) |
+| Controllo prezzi giornaliero | **Cloud Run job** `cardbot-poll` | stessa immagine, avviato da Cloud Scheduler ogni 6 ore (04, 10, 16, 22, Europe/Rome) |
 | Database | **Neon** (Postgres gestito) | piano Free; lo schema lo crea Alembic a ogni avvio del container |
 | Segreti | **Secret Manager** | token Meta, App Secret, verify token, chiave Anthropic, URL del database |
 
@@ -556,7 +586,7 @@ Lo script, rilanciabile:
 - `immagini` fa solo l'ultima parte, i tag sulle immagini in uso;
 - `pulizia-on` attiva la pulizia del registro, `pulizia-off` la rimette in prova: nessun altro comando né il deploy
   da GitHub la toccano;
-- `schedule` pianifica il job ogni giorno alle 04:00 e alle 14:00 ora italiana;
+- `schedule` pianifica il job ogni 6 ore (04, 10, 16, 22 ora italiana);
 - alla fine stampa il **Callback URL**, es. `https://cardbot-xxxx.europe-west1.run.app/webhook`.
 
 ### 4. Collega Meta

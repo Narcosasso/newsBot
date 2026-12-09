@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
-import { api, cached, type Analysis, type CardDetail, type CollectionSummary, type Graded, type OwnedItem, type PriceGroup,
-  type TrackingInfo } from "../api";
+import { api, cached, type CardDetail, type CollectionSummary, type CtHistory, type CtRange, type Graded, type OwnedItem,
+  type PriceGroup, type TrackingInfo } from "../api";
 import { CATALOG_BADGE, CONDITIONS, date, flagFor, gain, GRADERS, GRADES, LANG_CHIPS, pct, plural, price, rarity, STAGE_IT,
   trendClass, TYPE_IT } from "../format";
 import { CardImage, Icon, Spinner } from "../ui";
@@ -124,6 +124,8 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
               <PriceNotes groups={variant?.groups ?? []} />
             </section>
 
+            {variant && <CardTraderPanel key={`${detail.id}:${variant.variant}`} detail={detail} variant={variant} />}
+
             <div class="info-list">
               {detail.illustrator && (
                 <button class="info-row" onClick={() => searchFor(detail.illustrator!)}>
@@ -140,8 +142,6 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
                 </button>
               ))}
             </div>
-
-            <AnalysisPanel key={`${detail.id}:${variant?.variant}`} detail={detail} variant={variant?.variant ?? "holo"} />
 
             <GradedPanel graded={graded} chinese={detail.catalog_lang === "zh-tw"} />
 
@@ -230,6 +230,106 @@ function PriceBlock({ group }: { group: PriceGroup }) {
           {tp.low !== null && <span class="muted"> · da {price(tp.low, tp.currency)}</span>}</div>
       )}
     </div>
+  );
+}
+
+const CT_RANGES: CtRange[] = ["1G", "1S", "1M", "6M", "1A"];
+const CT_CONDITIONS: Record<string, string> = { MT: "Mint", NM: "Near Mint", SP: "Slightly Played",
+  MP: "Moderately Played", PL: "Played", PO: "Poor" };
+const LANG_NAMES: Record<string, string> = { it: "Italiano", en: "Inglese", de: "Tedesco", fr: "Francese", es: "Spagnolo",
+  pt: "Portoghese", ja: "Giapponese", ko: "Coreano", zh: "Cinese" };
+// Condizione della copia (scala Cardmarket) -> scala CardTrader
+const TO_CT: Record<string, string> = { MT: "MT", NM: "NM", EX: "SP", GD: "MP", LP: "PL", PL: "PL", PO: "PO" };
+
+/** Lingua predefinita del grafico: quella della mia copia (collezione, poi desideri), altrimenti la principale. */
+function myLang(detail: CardDetail, variant: string): string {
+  const mine = detail.owned.filter((o) => o.variant === variant && o.lang !== "any");
+  const copy = mine.find((o) => o.kind !== "wishlist") ?? mine[0];
+  if (copy) return copy.lang;
+  return detail.catalog_lang === "ja" ? "ja" : detail.catalog_lang === "zh-tw" ? "zh" : "it";
+}
+
+/** Prodotto Cardmarket della lingua scelta (le internazionali lo condividono, la giapponese ha il suo). */
+function productFor(groups: PriceGroup[], lang: string): number | null {
+  const g = groups.find((x) => x.langs.includes(lang) && x.cardmarket?.id_product) ?? groups.find((x) => x.cardmarket?.id_product);
+  return g?.cardmarket?.id_product ?? null;
+}
+
+/** Andamento su CardTrader: mediana (o minimo) delle offerte nella lingua della mia copia, in Near Mint, venditori
+ *  CardTrader Zero (o gli altri), con i periodi 1G 1S 1M 6M 1A. */
+function CardTraderPanel({ detail, variant }: { detail: CardDetail; variant: CardDetail["variants"][number] }) {
+  const [lang, setLang] = useState(() => myLang(detail, variant.variant));
+  const [condition, setCondition] = useState("NM");
+  const [zero, setZero] = useState(true);
+  const [metric, setMetric] = useState<"median" | "low">("median");
+  const [range, setRange] = useState<CtRange>("1M");
+  const [data, setData] = useState<CtHistory | null>(null);
+  const pid = productFor(variant.groups, lang);
+  useEffect(() => {
+    if (!pid) return;
+    api.cardtrader(pid, { lang, variant: variant.variant, condition, zero, metric, range }).then(setData)
+      .catch((e) => setData({ available: false, reason: (e as Error).message }));
+  }, [pid, lang, condition, zero, metric, range]);
+  if (!pid) return null;
+  const copyCondition = detail.owned.find((o) => o.variant === variant.variant && o.kind !== "wishlist")?.condition;
+  const points = (data?.points ?? []).map((p) => ({ day: p.t, value: p.value }));
+  const change = data?.change;
+  return (
+    <section class="panel ct-panel">
+      <h2>Andamento su CardTrader</h2>
+      {data && !data.available && <p class="muted small">{data.reason}</p>}
+      {data?.available && (
+        <>
+          <div class="ct-now">
+            <b>{data.current ? price(data.current.value) : "—"}</b>
+            {change && <span class={`ct-change ${trendClass(change.pct)}`}>
+              {change.abs >= 0 ? "+" : "−"}{price(Math.abs(change.abs))} ({pct(change.pct)})</span>}
+            <span class="muted small">{change ? `nel periodo ${range}` : ""}</span>
+          </div>
+          <div class="segmented flush" role="radiogroup" aria-label="Periodo">
+            {CT_RANGES.map((r) => (
+              <button role="radio" aria-checked={range === r} class={range === r ? "on" : ""} onClick={() => setRange(r)}>{r}</button>
+            ))}
+          </div>
+          {points.length >= 2
+            ? <PriceChart points={points} height={110} withTime={!data.daily} />
+            : <p class="muted small">{points.length ? "Una sola lettura in questo periodo." : "Nessuna lettura in questo periodo."}</p>}
+          {data.since && !data.complete && <p class="muted small ct-since">Storico disponibile dal {date(data.since)}</p>}
+          <div class="ct-filters">
+            <div class="chips wrap" role="radiogroup" aria-label="Lingua">
+              {(data.langs?.length ? data.langs : [lang]).map((l) => (
+                <button class={`chip ${l === lang ? "on" : ""}`} role="radio" aria-checked={l === lang} onClick={() => setLang(l)}>
+                  {flagFor(l)} {LANG_NAMES[l] ?? l.toUpperCase()}</button>
+              ))}
+            </div>
+            <div class="row gap wrap">
+              <select class="input" aria-label="Condizione" value={condition}
+                onChange={(e) => setCondition((e.target as HTMLSelectElement).value)}>
+                {Object.entries(CT_CONDITIONS).map(([k, v]) => (
+                  <option value={k} disabled={!!data.conditions && !data.conditions.includes(k) && k !== condition}>{v}</option>
+                ))}
+              </select>
+              <div class="segmented flush" role="radiogroup" aria-label="Valore">
+                <button role="radio" aria-checked={metric === "median"} class={metric === "median" ? "on" : ""} onClick={() => setMetric("median")}>Mediana</button>
+                <button role="radio" aria-checked={metric === "low"} class={metric === "low" ? "on" : ""} onClick={() => setMetric("low")}>Minimo</button>
+              </div>
+              <div class="segmented flush" role="radiogroup" aria-label="Venditori">
+                <button role="radio" aria-checked={zero} class={zero ? "on" : ""} onClick={() => setZero(true)}>Zero</button>
+                <button role="radio" aria-checked={!zero} class={!zero ? "on" : ""} onClick={() => setZero(false)}>Non Zero</button>
+              </div>
+            </div>
+          </div>
+          <p class="muted small">
+            {metric === "median" ? "Mediana" : "Minimo"} delle offerte {zero ? "CardTrader Zero" : "degli altri venditori"} ·{" "}
+            {LANG_NAMES[lang] ?? lang} · {CT_CONDITIONS[condition]}{variant.variant === "reverse" ? " · Reverse" : ""}
+            {data.current ? ` · ${data.current.offers} offerte · letto il ${date(data.current.at, true)}` : ""}
+            {copyCondition && TO_CT[copyCondition] && TO_CT[copyCondition] !== condition
+              ? <> · <button class="link" onClick={() => setCondition(TO_CT[copyCondition])}>usa la condizione della tua copia</button></> : null}
+          </p>
+        </>
+      )}
+      {!data && <p class="muted small">Carico…</p>}
+    </section>
   );
 }
 
@@ -737,148 +837,6 @@ function PhotoSheet({ detail, onClose, onDone }: { detail: CardDetail; onClose: 
         <button class="btn ghost" onClick={onClose}>Chiudi</button>
       </div>
     </div>
-  );
-}
-
-const VERDICT_CLASS: Record<Analysis["verdict"], string> = {
-  hold: "v-hold", neutral: "v-neutral", consider_selling: "v-consider", sell: "v-sell", low_value: "v-neutral",
-};
-
-function AnalysisPanel({ detail, variant }: { detail: CardDetail; variant: string }) {
-  const [data, setData] = useState<Analysis | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const run = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setData(await api.analysis(detail.catalog_lang, detail.id, variant));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <section class="panel analysis">
-      <h2><Icon name="chart" size={20} /> Tengo o vendo?</h2>
-      {!data && !busy && (
-        <>
-          <p class="muted">Analizzo andamento del prezzo, storico, offerta, età e andamento del set e ti do una stima
-            per i prossimi 30 giorni.</p>
-          <button class="btn primary" onClick={run}>Analizza questa carta</button>
-        </>
-      )}
-      {busy && <Spinner label="Analizzo il mercato…" />}
-      {error && <p class="error">{error}</p>}
-      {data && !data.available && <p class="muted">{data.reason}</p>}
-      {data?.available && <AnalysisResult a={data} />}
-    </section>
-  );
-}
-
-function AnalysisResult({ a }: { a: Analysis }) {
-  const down = Math.round(a.p_down * 100);
-  return (
-    <>
-      <div class={`verdict ${VERDICT_CLASS[a.verdict]}`}>
-        <div class="verdict-label">{a.verdict_label}</div>
-        <p>{a.summary}</p>
-      </div>
-
-      <div class="prob">
-        <div class="prob-head">
-          <span class="down">↘ {down}% scende</span>
-          <span class="up">{100 - down}% sale o resta ↗</span>
-        </div>
-        <div class="prob-bar"><div style={{ width: `${down}%` }} /></div>
-        <p class="muted small">Probabilità stimata che fra {a.horizon_days} giorni valga meno di oggi ({price(a.price, a.currency)}).</p>
-      </div>
-
-      <div class="price-grid">
-        <div><small>Fra 30 gg, da</small>{price(a.range_low, a.currency)}</div>
-        <div><small>a</small>{price(a.range_high, a.currency)}</div>
-        <div><small>Variazione attesa</small><span class={trendClass(a.expected_change * 100)}>{pct(a.expected_change * 100)}</span></div>
-      </div>
-      <p class="muted small">Affidabilità della stima: <b class={`conf conf-${a.confidence}`}>{a.confidence}</b>
-        {a.priced_card ? ` · prezzi di ${a.priced_card}` : ""}{a.estimated_equivalent ? " (versione abbinata)" : ""}</p>
-
-      <AnalysisChart a={a} />
-
-      <h3 class="sub">Cosa ho considerato</h3>
-      <ul class="signals">
-        {a.signals.map((s) => (
-          <li class={`sig sig-${s.direction}`}>
-            <span class="sig-icon">{s.direction === "up" ? "↗" : s.direction === "down" ? "↘" : "→"}</span>
-            <div><b>{s.title}</b><p>{s.detail}</p></div>
-          </li>
-        ))}
-      </ul>
-
-      {a.set && (
-        <div class="set-box">
-          <div class="strong">{a.set.name}: come va il set</div>
-          <div class="row gap small">
-            {a.set.change_30d !== null && <span class={`trend ${trendClass(a.set.change_30d * 100)}`}>{pct(a.set.change_30d * 100)} <small>30 giorni</small></span>}
-            {a.set.change_7d !== null && <span class={`trend ${trendClass(a.set.change_7d * 100)}`}>{pct(a.set.change_7d * 100)} <small>7 giorni</small></span>}
-          </div>
-          <p class="muted small">Variazione della carta tipica, su {a.set.cards} carte del set che valgono almeno 0,50 €
-            {a.set.share_up !== null ? `; in salita il ${Math.round(a.set.share_up * 100)}%` : ""}.</p>
-          <Line points={a.set.index.map((p) => p.value)} />
-        </div>
-      )}
-
-      <div class="notes">
-        {a.notes.map((n) => <p>{n}</p>)}
-        <p>{a.disclaimer}</p>
-      </div>
-    </>
-  );
-}
-
-function AnalysisChart({ a }: { a: Analysis }) {
-  if (a.history.length >= 2) {
-    return (
-      <div class="chart-box">
-        <div class="chart-title">Prezzo registrato da PokeVault ({a.history.length} giorni)</div>
-        <PriceChart points={a.history.map((h) => ({ day: h.day, value: h.price }))} currency={a.currency} />
-      </div>
-    );
-  }
-  // Altezze relative tra minimo e massimo: le differenze di pochi euro devono vedersi.
-  const vals = a.averages.map((x) => x.value);
-  const lo = Math.min(...vals), hi = Math.max(...vals);
-  const height = (v: number) => (hi - lo < 0.005 ? 70 : 25 + ((v - lo) / (hi - lo)) * 75);
-  return (
-    <div class="chart-box">
-      <div class="chart-title">Ultimo mese su Cardmarket</div>
-      <div class="bars">
-        {a.averages.map((x) => (
-          <div class="bar">
-            <span class="bar-val">{price(x.value, a.currency)}</span>
-            <div class="bar-fill" style={{ height: `${height(x.value)}%` }} />
-            <span class="bar-label">{x.label}</span>
-          </div>
-        ))}
-      </div>
-      <p class="muted small">Lo storico giornaliero si accumula da stanotte per le carte in collezione e seguite.</p>
-    </div>
-  );
-}
-
-function Line({ points, tall = false }: { points: number[]; tall?: boolean }) {
-  if (points.length < 2) return null;
-  const w = 300, h = tall ? 90 : 44;
-  const min = Math.min(...points), max = Math.max(...points);
-  const span = max - min || 1;
-  const d = points.map((p, i) => `${i ? "L" : "M"}${(i / (points.length - 1)) * w},${h - 4 - ((p - min) / span) * (h - 8)}`).join(" ");
-  const up = points[points.length - 1] >= points[0];
-  return (
-    <svg class={`spark ${tall ? "tall" : ""}`} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
-      <path d={d} fill="none" stroke={up ? "var(--up)" : "var(--down)"} stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
-    </svg>
   );
 }
 

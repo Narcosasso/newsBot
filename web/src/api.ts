@@ -199,34 +199,42 @@ export type Graded = {
   }[];
 };
 
-export type Analysis = {
+export type CtRange = "1G" | "1S" | "1M" | "6M" | "1A";
+export type CtHistory = {
   available: boolean;
   reason?: string;
-  price: number;
+  langs?: string[];
+  conditions?: string[];
+  lang?: string;
+  condition?: string;
+  zero?: boolean;
+  metric?: "median" | "low";
+  range?: CtRange;
+  points?: { t: string; value: number }[];
+  daily?: boolean;
+  current?: { value: number; at: string; offers: number } | null;
+  change?: { abs: number; pct: number } | null;
+  since?: string | null;
+  complete?: boolean;
+};
+
+export type NewsItem = {
+  kind: "price" | "wish";
+  id: string;
+  at: string;
+  name: string;
+  where: string;
+  card_id: string;
+  catalog_lang: string;
+  variant: string;
   currency: string;
-  updated: string | null;
-  priced_card: string | null;
-  priced_langs: string[];
-  estimated_equivalent: boolean;
-  verdict: "hold" | "neutral" | "consider_selling" | "sell" | "low_value";
-  verdict_label: string;
-  summary: string;
-  p_down: number;
-  p_up: number;
-  expected_change: number;
-  range_low: number;
-  range_high: number;
-  horizon_days: number;
-  confidence: "bassa" | "media" | "alta";
-  net_if_sold: number;
-  notes: string[];
-  signals: { key: string; title: string; detail: string; score: number; direction: "up" | "down" | "flat" }[];
-  history: { day: string; price: number }[];
-  averages: { label: string; value: number }[];
-  set: null | { name: string; cards: number; change_7d: number | null; change_30d: number | null;
-    share_up: number | null; index: { day: string; value: number }[] };
-  release_date: string | null;
-  disclaimer: string;
+  tag?: string;
+  old?: number | null;
+  new?: number | null;
+  pct?: number | null;
+  target?: number | null;
+  delivery?: string;
+  delivered?: boolean;
 };
 
 export type FriendCollection = { id: number; name: string; kind: string; cards: number; unique: number; value?: number };
@@ -384,9 +392,11 @@ const makeApi = (req: Req) => ({
     req<{ ok: boolean }>("/api/push/subscribe", { method: "POST", ...json(sub) }),
   pushUnsubscribe: (endpoint: string) =>
     req<{ ok: boolean }>("/api/push/unsubscribe", { method: "POST", ...json({ endpoint }) }),
+  cardtrader: (idProduct: number, q: { lang: string; variant: string; condition: string; zero: boolean;
+    metric: "median" | "low"; range: CtRange }) =>
+    req<CtHistory>(`/api/cardtrader/${idProduct}?${new URLSearchParams({ ...q, zero: String(q.zero) })}`),
+  news: () => req<{ days: number; items: NewsItem[] }>("/api/news"),
   pushTest: () => req<{ sent: number }>("/api/push/test", { method: "POST" }),
-  analysis: (lang: string, id: string, variant: string) =>
-    req<Analysis>(`/api/cards/${encodeURIComponent(lang)}/${encodeURIComponent(id)}/analysis?variant=${variant}`),
   scan: (image: Blob) =>
     req<ScanResult>("/api/scan", { method: "POST", headers: { "Content-Type": image.type }, body: image }),
   tracking: () => req<{ trackings: TrackingInfo[] }>("/api/tracking"),

@@ -27,6 +27,7 @@ const SHOTS: Shot[] = [
     await page.locator(".searchbar input").fill("Charizard ex");
     await expect(page.locator(".grid .tile, .list-row").first()).toBeVisible();
   } },
+  { name: "novita", open: go("#/novita", ".news-row") },
   { name: "espansioni", open: go("#/sets", ".screen-head h1") },
   { name: "pokedex", open: go("#/dex", ".screen-head h1") },
   { name: "amici", open: go("#/friends", ".list-row") },

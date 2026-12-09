@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     # --- Prezzi PSA 10 (PokemonPriceTracker, piano gratuito: 100 crediti/giorno). Vuoto = niente PSA 10 ---
     pokemonpricetracker_api_key: str = ""
+    # --- Prezzi CardTrader (token API del profilo; solo chiamate GET). Vuoto = niente prezzi CardTrader ---
+    cardtrader_token: str = ""
     vision_model: str = "claude-opus-5-5"
     vision_effort: str = "medium"
 

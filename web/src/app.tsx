@@ -9,6 +9,7 @@ import { SetsScreen } from "./screens/Sets";
 import { FriendsScreen } from "./screens/Friends";
 import { InviteScreen } from "./screens/Invite";
 import { CollectionScreen } from "./screens/Collection";
+import { NewsScreen } from "./screens/News";
 import { go } from "./nav";
 import { Icon } from "./ui";
 
@@ -70,6 +71,8 @@ export function App() {
 
   const head = route[0] || "search";
   const isCard = head === "card" && route.length >= 3;
+  const isNews = head === "novita";
+  const isSheet = isCard || isNews;
   const tab: Tab = (TABS.find((t) => t.id === head)?.id ?? lastTab) as Tab;
   useEffect(() => {
     if (!isCard && TABS.some((t) => t.id === head)) {
@@ -94,7 +97,7 @@ export function App() {
     return () => window.removeEventListener("scroll", on);
   }, []);
   const isCardRef = useRef(isCard);
-  isCardRef.current = isCard;
+  isCardRef.current = isSheet;
 
   if (state === "loading") return <div class="splash"><Icon name="vault" size={64} /></div>;
   if (head === "invite" && route[1]) return <InviteScreen code={route[1]} onDone={signedIn} />;
@@ -102,7 +105,7 @@ export function App() {
 
   return (
     <div class="app">
-      <main class="screen" hidden={isCard}>
+      <main class="screen" hidden={isSheet}>
         {tab === "search" && <SearchScreen />}
         {tab === "scan" && <ScanScreen />}
         {tab === "collection" && <CollectionScreen />}
@@ -110,8 +113,9 @@ export function App() {
         {tab === "dex" && <PokedexScreen />}
         {tab === "friends" && <FriendsScreen route={head === "friends" ? route : ["friends"]} />}
       </main>
+      {isNews && <NewsScreen onClose={() => go(lastPath)} />}
       {isCard && <CardDetailScreen lang={route[1]} id={route.slice(2).join("/")} onClose={() => go(lastPath)} />}
-      <nav class="tabbar" hidden={isCard}>
+      <nav class="tabbar" hidden={isSheet}>
         {TABS.map((t) => (
           <button class={`tab ${t.id === tab ? "active" : ""}`} onClick={() => go(t.id)} aria-label={t.label}>
             <Icon name={t.icon} size={22} />

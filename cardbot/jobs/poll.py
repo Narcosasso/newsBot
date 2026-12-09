@@ -4,8 +4,10 @@
   python -m cardbot.jobs.poll --dry-run   # mostra cosa notificherebbe, senza salvare né inviare
   python -m cardbot.jobs.poll --force     # rielabora anche se la fonte non è cambiata (resta idempotente)
 
-Va schedulato dopo l'aggiornamento del price guide (alle 04:00 ora italiana) e, come riserva, alle 14:00. Eseguirlo più
-spesso non fa danni: con l'ETag invariato il server risponde 304 e il job si limita a ritentare gli invii falliti.
+È schedulato ogni 6 ore (04, 10, 16 e 22 ora italiana): il giro delle 04:00 legge il price guide Cardmarket del giorno,
+tutti i giri leggono i prezzi CardTrader (se c'è CARDTRADER_TOKEN). Eseguirlo più spesso non fa danni: con l'ETag
+invariato Cardmarket risponde 304, i PSA 10 si controllano al massimo una volta ogni 20 ore e CardTrader non rilegge
+se l'ultima lettura ha meno di 5 ore.
 """
 
 from __future__ import annotations
@@ -14,21 +16,22 @@ import argparse
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from cardbot.alerts.outbox import EvaluationReport, SendReport, evaluate_targets, send_pending
 from cardbot.alerts.sources import CardmarketPriceGuide, PriceData, TCGdexPrices
 from cardbot.alerts.tracking import PSA10
-from cardbot.analysis.market import CardmarketProductList, compute_set_stats, refresh_products
 from cardbot.collections.service import (
     ROME, repair_missing_images, repair_scrydex_images, today, update_from_price_guide, wishlist_alerts,
 )
-from cardbot.db import CollectionItem, JobState, Tracking, TrackingTarget
+from cardbot.db import CollectionItem, JobState, Tracking, TrackingTarget, utcnow
 
 log = logging.getLogger("cardbot.poll")
 STATE_KEY = "price_guide"
+GRADED_KEY = "graded_check"
+GRADED_INTERVAL = timedelta(hours=20)   # PSA 10 una volta al giorno anche con il job ogni 6 ore
 
 
 @dataclass
@@ -52,8 +55,6 @@ class PollReport:
             c = self.collections
             lines.append(f"Collezioni: {c['items_priced']} carte con prezzo aggiornato, "
                          f"{c['history_rows']} righe di storico")
-            if "sets" in c:
-                lines.append(f"Mercato: {c['products_added']} prodotti nuovi, andamento di {c['sets']} espansioni")
         if self.sending:
             s = self.sending
             lines.append(f"Notifiche dell'app: {s.messages} riepiloghi ({s.notifications_sent} avvisi, "
@@ -85,10 +86,21 @@ async def _load_data(session: Session, guide: CardmarketPriceGuide, fallback: TC
     return data, "nuova versione"
 
 
-async def _load_graded(session: Session, graded) -> dict | None:
-    """Prezzi PSA 10 delle carte seguite: una richiesta (2 crediti) per carta distinta."""
+async def _load_graded(session: Session, graded, interval: timedelta | None = None) -> dict | None:
+    """Prezzi PSA 10 delle carte seguite: una richiesta (2 crediti) per carta distinta.
+
+    interval: al massimo un controllo ogni tanto (il job gira ogni 6 ore, i crediti gratuiti sono 100 al giorno).
+    """
     if graded is None or not graded.enabled:
         return None
+    if interval is not None:
+        state = session.get(JobState, GRADED_KEY) or JobState(key=GRADED_KEY, value={})
+        last = (state.value or {}).get("last")
+        now = utcnow()
+        if last and now - datetime.fromisoformat(last) < interval:
+            return None
+        state.value = {"last": now.isoformat()}
+        session.merge(state)
     targets = (session.query(TrackingTarget).join(Tracking)
                .filter(Tracking.active.is_(True), TrackingTarget.active.is_(True),
                        TrackingTarget.source == PSA10).all())
@@ -106,13 +118,13 @@ async def _load_graded(session: Session, graded) -> dict | None:
 
 async def run_poll(sessions: sessionmaker[Session], guide: CardmarketPriceGuide,
                    fallback: TCGdexPrices | None = None,
-                   dry_run: bool = False, force: bool = False, graded=None, product_list=None,
-                   push=None) -> PollReport:
+                   dry_run: bool = False, force: bool = False, graded=None,
+                   push=None, graded_interval: timedelta | None = None) -> PollReport:
     collections = None
     wishes: list[tuple[int, str]] = []
     with sessions() as session:
         data, status = await _load_data(session, guide, fallback, force)
-        graded_quotes = await _load_graded(session, graded)
+        graded_quotes = await _load_graded(session, graded, None if dry_run else graded_interval)
         evaluation = None
         if data is not None or graded_quotes:
             evaluation = evaluate_targets(session, data, graded_quotes)
@@ -122,10 +134,6 @@ async def run_poll(sessions: sessionmaker[Session], guide: CardmarketPriceGuide,
                 collections = update_from_price_guide(session, data.entries, _data_day(data), tracked)
                 wishes = wishlist_alerts(session)
                 collections["wishlist_alerts"] = len(wishes)
-                if data.source == guide.name and product_list is not None:
-                    # Dati per l'analisi: prodotti nuovi e andamento di tutte le espansioni (price guide completo).
-                    collections["products_added"] = await refresh_products(session, product_list, force)
-                    collections["sets"] = compute_set_stats(session, data.entries, _data_day(data))
             if dry_run:
                 session.rollback()
                 return PollReport(status=f"{status} (dry-run: nulla salvato né inviato)", evaluation=evaluation,
@@ -141,7 +149,7 @@ async def run_poll(sessions: sessionmaker[Session], guide: CardmarketPriceGuide,
     if push is not None and not dry_run:  # lista desideri: prezzo sotto l'obiettivo
         for user_id, text in wishes:
             try:
-                await push.send_to_user(user_id, "PokeVault · lista desideri", text, url="/#/collection", tag="desideri")
+                await push.send_to_user(user_id, "PokeVault · lista desideri", text, url="/#/novita", tag="desideri")
             except Exception as exc:
                 log.warning("Avviso lista desideri non inviato: %s", exc)
     if push is not None and not dry_run:
@@ -178,10 +186,17 @@ def main(argv: list[str] | None = None) -> int:
         fallback=TCGdexPrices(TCGdexCatalog(s.tcgdex_base_url, s.tcgdex_max_rps)),
         dry_run=args.dry_run, force=args.force,
         graded=GradedPrices(s.pokemonpricetracker_api_key) if s.pokemonpricetracker_api_key else None,
-        product_list=CardmarketProductList(),
         push=PushSender(sessions, s.vapid_subject, s.vapid_public_key, s.vapid_private_key),
+        graded_interval=GRADED_INTERVAL,
     ))
     print(report.summary())
+    if not args.dry_run and s.cardtrader_token:
+        try:  # prezzi CardTrader per lingua e condizione: non devono far fallire il job dei prezzi
+            from cardbot.jobs.cardtrader import run_all
+            from cardbot.prices.cardtrader import CardTraderClient
+            print(asyncio.run(run_all(sessions, CardTraderClient(s.cardtrader_token), force=args.force)))
+        except Exception as exc:
+            log.warning("Prezzi CardTrader non aggiornati: %s", exc)
     if not args.dry_run:
         try:
             fixed = asyncio.run(repair_scrydex_images(sessions))

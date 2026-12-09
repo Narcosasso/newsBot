@@ -1,0 +1,226 @@
+[
+ {
+  "id": 406739,
+  "name": "Cosmog",
+  "version": "078/128",
+  "game_id": 5,
+  "category_id": 73,
+  "expansion_id": 4679,
+  "fixed_properties": {
+   "collector_number": "078",
+   "pokemon_rarity": "Common"
+  },
+  "editable_properties": [
+   {
+    "name": "condition",
+    "type": "string",
+    "default_value": "Near Mint",
+    "possible_values": [
+     "Mint",
+     "Near Mint",
+     "Slightly Played",
+     "Moderately Played",
+     "Played",
+     "Poor"
+    ]
+   },
+   {
+    "name": "signed",
+    "type": "boolean",
+    "default_value": "false",
+    "possible_values": [
+     true,
+     false
+    ]
+   },
+   {
+    "name": "altered",
+    "type": "boolean",
+    "default_value": "false",
+    "possible_values": [
+     true,
+     false
+    ]
+   },
+   {
+    "name": "pokemon_language",
+    "type": "string",
+    "default_value": "en",
+    "possible_values": [
+     "en",
+     "fr",
+     "de",
+     "it",
+     "pt",
+     "es"
+    ]
+   },
+   {
+    "name": "pokemon_reverse",
+    "type": "boolean",
+    "default_value": "false",
+    "possible_values": [
+     true,
+     false
+    ]
+   }
+  ],
+  "card_market_ids": [
+   907685
+  ],
+  "tcg_player_id": 716474,
+  "scryfall_id": null,
+  "image_url": "https://cardtrader.com/uploads/blueprints/image/406739/preview_406739-cosmog-078-128-30th-celebration(2).jpg"
+ },
+ {
+  "id": 406742,
+  "name": "Gimmighoul",
+  "version": "081/128",
+  "game_id": 5,
+  "category_id": 73,
+  "expansion_id": 4679,
+  "fixed_properties": {
+   "collector_number": "081",
+   "pokemon_rarity": "Common"
+  },
+  "editable_properties": [
+   {
+    "name": "condition",
+    "type": "string",
+    "default_value": "Near Mint",
+    "possible_values": [
+     "Mint",
+     "Near Mint",
+     "Slightly Played",
+     "Moderately Played",
+     "Played",
+     "Poor"
+    ]
+   },
+   {
+    "name": "signed",
+    "type": "boolean",
+    "default_value": "false",
+    "possible_values": [
+     true,
+     false
+    ]
+   },
+   {
+    "name": "altered",
+    "type": "boolean",
+    "default_value": "false",
+    "possible_values": [
+     true,
+     false
+    ]
+   },
+   {
+    "name": "pokemon_language",
+    "type": "string",
+    "default_value": "en",
+    "possible_values": [
+     "en",
+     "fr",
+     "de",
+     "it",
+     "pt",
+     "es"
+    ]
+   },
+   {
+    "name": "pokemon_reverse",
+    "type": "boolean",
+    "default_value": "false",
+    "possible_values": [
+     true,
+     false
+    ]
+   }
+  ],
+  "card_market_ids": [
+   907688
+  ],
+  "tcg_player_id": 716477,
+  "scryfall_id": null,
+  "image_url": "https://cardtrader.com/uploads/blueprints/image/406742/preview_406742-gimmighoul-081-128-30th-celebration(2).jpg"
+ },
+ {
+  "id": 406751,
+  "name": "Gengar ex",
+  "version": "Ultra Rare | 090/128",
+  "game_id": 5,
+  "category_id": 73,
+  "expansion_id": 4679,
+  "fixed_properties": {
+   "collector_number": "090",
+   "pokemon_rarity": "Ultra Rare"
+  },
+  "editable_properties": [
+   {
+    "name": "condition",
+    "type": "string",
+    "default_value": "Near Mint",
+    "possible_values": [
+     "Mint",
+     "Near Mint",
+     "Slightly Played",
+     "Moderately Played",
+     "Played",
+     "Poor"
+    ]
+   },
+   {
+    "name": "signed",
+    "type": "boolean",
+    "default_value": "false",
+    "possible_values": [
+     true,
+     false
+    ]
+   },
+   {
+    "name": "altered",
+    "type": "boolean",
+    "default_value": "false",
+    "possible_values": [
+     true,
+     false
+    ]
+   },
+   {
+    "name": "pokemon_language",
+    "type": "string",
+    "default_value": "en",
+    "possible_values": [
+     "en",
+     "fr",
+     "de",
+     "it",
+     "pt",
+     "es"
+    ]
+   }
+  ],
+  "card_market_ids": [
+   907697
+  ],
+  "tcg_player_id": 716485,
+  "scryfall_id": null,
+  "image_url": "https://cardtrader.com/uploads/blueprints/image/406751/preview_406751-gengar-ex-ultra-rare-090-128-30th-celebration(2).jpg"
+ },
+ {
+  "id": 399278,
+  "name": "30th Celebration \"Espeon\" Divider",
+  "version": "",
+  "game_id": 5,
+  "category_id": 74,
+  "expansion_id": 4679,
+  "fixed_properties": {},
+  "editable_properties": [],
+  "card_market_ids": [],
+  "tcg_player_id": null,
+  "scryfall_id": null,
+  "image_url": "https://cardtrader.com/uploads/blueprints/image/399278/preview_399278-30th-celebration-espeon-divider-30th-celebration.jpg"
+ }
+]

@@ -19,7 +19,9 @@ from cardbot import images
 from cardbot.app import Container, create_app
 from cardbot.collections.service import get_or_create_collection, today, upsert_item
 from cardbot.config import Settings
-from cardbot.db import Friendship, PriceHistory, get_or_create_user, make_engine, make_session_factory, utcnow
+from cardbot.db import (
+    CtBlueprint, CtPrice, Friendship, PriceHistory, get_or_create_user, make_engine, make_session_factory, utcnow,
+)
 from cardbot.prices.service import PriceService
 from cardbot.push import PushSender
 from cardbot.recognition.matcher import CardMatcher
@@ -27,6 +29,7 @@ from cardbot.trades import create_trade
 from tests.conftest import CHARIZARD_FILTERS, FakeCatalog
 from tests.test_app_api import FakeFx, FakeReader
 from tests.test_graded import FakeGraded
+from tests.news_seed import seed_news
 
 PIN = "482915"
 OWNER = "393330000000"
@@ -78,6 +81,14 @@ def seed(sessions) -> None:
             day = today() - timedelta(days=days_ago)
             s.add(PriceHistory(id_product=1, fields="base", day=day, trend=300.0 - days_ago * 2))
             s.add(PriceHistory(id_product=2, fields="base", day=day, trend=3.5))
+        # Prezzi CardTrader del Charizard 199 (prodotto 733794 nel catalogo finto): letture ogni 6 ore da 3 giorni.
+        s.add(CtBlueprint(blueprint_id=9199, expansion_id=1, id_product=733794, name="Charizard ex", number="199"))
+        now = utcnow().replace(minute=0, second=0, microsecond=0)
+        for i in range(12):
+            when = now - timedelta(hours=6 * (11 - i))
+            for zero, base in ((True, 290.0), (False, 270.0)):
+                s.add(CtPrice(blueprint_id=9199, lang="it", condition="NM", reverse=False, zero=zero, period="6h",
+                              taken_at=when, low=base - 20 + i, median=base + i * 1.5, offers=8 + i % 3))
         s.commit()
         # Un amico con una carta e uno scambio proposto a te: schermate Amici e Scambi non vuote.
         friend, _ = get_or_create_user(s, FRIEND)
@@ -92,6 +103,7 @@ def seed(sessions) -> None:
         mine = next(i for i in col.items if i.card_id == "30th-c-022")
         create_trade(s, friend, user.id, give=[(theirs.id, 1)], take=[(mine.id, 1)], message="Ti va lo scambio?")
         s.commit()
+        seed_news(s, user)   # avvisi per la pagina Novità
 
 
 def build_app():
