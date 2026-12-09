@@ -17,7 +17,8 @@
 #   - aggiornare il servizio cardbot e il job cardbot-poll (Cloud Run Developer, solo su quei due);
 #   - avviare il job cardbot-poll con argomenti diversi, per le migrazioni del deploy (incluso in Cloud Run Developer);
 #   - farli girare con l'account cardbot-runtime (Service Account User, solo su quell'account).
-# Nessun permesso sul progetto, sui segreti o sul database. Solo il branch main di quel repository può usarlo.
+# Nessun permesso sul progetto, sui segreti o sul database. Solo i job del branch main di quel repository
+# nell'ambiente production (dopo la tua approvazione) possono usarlo.
 # Si può rilanciare: ciò che esiste già viene lasciato com'è.
 set -euo pipefail
 
@@ -64,8 +65,26 @@ else
 fi
 
 POOL_ID="projects/${NUMBER}/locations/global/workloadIdentityPools/${POOL}"
+# L'account del deploy lo può usare SOLO un job nell'ambiente "production" (quello che aspetta la tua approvazione):
+# il token di GitHub di quei job ha subject repo:<repository>:environment:<ambiente>. Così l'approvazione vale
+# anche dal lato Google, non solo nel workflow. Il confronto distingue maiuscole e minuscole: il passo
+# «Identità del token GitHub» del deploy stampa il subject vero, da confrontare con DEPLOY_SUBJECT qui sotto.
+DEPLOY_SUBJECT="repo:${GITHUB_REPO}:environment:${GITHUB_ENVIRONMENT:-production}"
 gc iam service-accounts add-iam-policy-binding "$DEPLOYER" --role roles/iam.workloadIdentityUser \
-  --member "principalSet://iam.googleapis.com/${POOL_ID}/attribute.repository_id/${GITHUB_REPO_ID}" >/dev/null
+  --member "principal://iam.googleapis.com/${POOL_ID}/subject/${DEPLOY_SUBJECT}" >/dev/null
+# La vecchia regola (qualunque job di main) si toglie solo quando lo chiedi, dopo aver verificato il subject:
+#   SOLO_PRODUCTION=1 ... ./deploy/github-wif.sh
+# Finché resta, il deploy funziona comunque; se il subject non coincidesse, toglierla fermerebbe i deploy.
+OLD_MEMBER="principalSet://iam.googleapis.com/${POOL_ID}/attribute.repository_id/${GITHUB_REPO_ID}"
+if [ "${SOLO_PRODUCTION:-0}" = 1 ]; then
+  gc iam service-accounts remove-iam-policy-binding "$DEPLOYER" --role roles/iam.workloadIdentityUser \
+    --member "$OLD_MEMBER" >/dev/null 2>&1 || true
+  echo "Account del deploy: solo ${DEPLOY_SUBJECT}."
+else
+  gc iam service-accounts add-iam-policy-binding "$DEPLOYER" --role roles/iam.workloadIdentityUser \
+    --member "$OLD_MEMBER" >/dev/null
+  echo "Account del deploy: ${DEPLOY_SUBJECT} e, per ora, qualunque job di main (SOLO_PRODUCTION=1 per toglierlo)."
+fi
 
 # Ruolo personalizzato per spostare i tag delle immagini (deploy/proteggi-immagini.sh): creato, o riportato a questi
 # soli permessi se esiste già; se era stato cancellato (resta recuperabile per qualche giorno) viene ripristinato.

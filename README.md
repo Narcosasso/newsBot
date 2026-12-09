@@ -833,6 +833,168 @@ Variables*: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`;
 impostazioni del servizio restano quelli messi da `gcp.sh`: il workflow cambia solo l'immagine. Si può lanciare
 anche a mano (*Actions > Deploy > Run workflow*). Si può rilanciare: aggiorna condizione e permessi.
 
+### Revisione automatica e merge
+
+Ogni PR viene rivista da un agente separato, che non l'ha scritta: `.github/workflows/review.yml` usa
+[`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) con il token dell'abbonamento
+Claude, `CLAUDE_CODE_OAUTH_TOKEN` (secret del repository, creato con `claude setup-token`; nessuna chiave API).
+L'agente legge solo il diff, preparato prima in `.revisione/`, e i file (Read, Glob, Grep: nessun comando, nessuna
+scrittura, nessuna rete) e controlla segreti
+e dati veri nel repository pubblico, segreti nei log, migrazioni, permessi e sicurezza. L'esito diventa una review di
+`github-actions[bot]` (approvazione o richiesta di modifiche, con i **rischi per il deploy** in una sezione a parte)
+e il check `revisione`, verde solo se approva.
+
+- Il workflow parte con `pull_request_target`: la sua definizione e il passo che pubblica la review vengono sempre
+  da `main`, quindi una PR non può modificare il revisore per approvarsi. Il codice della PR viene solo letto.
+  Conseguenza: una PR che modifica `review.yml` viene rivista con la versione di `main`; la nuova vale dalla PR dopo.
+- Prima dell'agente il workflow cancella dal checkout `.claude/`, `CLAUDE.md`, `CLAUDE.local.md` e `.mcp.json`, e
+  l'agente carica solo le impostazioni utente (`--setting-sources user`): una PR non può aggiungere hook, permessi,
+  server MCP o istruzioni al proprio revisore.
+- Le PR da fork non vengono riviste (niente token per codice di terzi).
+- Nei log pubblici non finisce l'output dell'agente (`show_full_output` e `display_report` spenti).
+- Costo: nessuno a consumo, le revisioni usano i limiti d'uso dell'abbonamento Claude (come una sessione di
+  Claude Code). Se i limiti sono esauriti la revisione fallisce e la PR resta ferma finché non si rilancia.
+- Il token vale circa un anno: quando scade (revisione rossa per autenticazione) rigeneralo con
+  `claude setup-token` e aggiorna il secret. Se pensi che sia uscito, revocalo dalle impostazioni dell'account
+  Claude e creane uno nuovo. Sta solo nei secret di GitHub: mai in chat, nel repository o nei log.
+
+Quando il revisore approva, Claude attiva l'auto-merge (squash) con l'account del proprietario: la PR entra in `main`
+appena `pytest`, `smoke` e `revisione` sono verdi, e il merge fa partire il deploy (un merge fatto da
+`github-actions` non lo farebbe partire). Una PR alla volta: la successiva parte da `main` aggiornato.
+Impostazioni necessarie: *Settings > Actions > General > Workflow permissions* → «Allow GitHub Actions to create and
+approve pull requests»; nel ruleset di `main`, `revisione` fra i check obbligatori accanto a `pytest` e `smoke`.
+
+**Versione dell'azione fissata.** Il workflow usa uno SHA di commit, non `@v1`: se l'azione cambia, il cambiamento
+entra solo quando lo decidi tu. Per aggiornarla:
+
+```bash
+git ls-remote --tags https://github.com/anthropics/claude-code-action | grep -E 'refs/tags/v1\.[0-9.]+\^\{\}$' | tail -5
+```
+
+Scegli una versione uscita da almeno due settimane, leggi le note di rilascio
+(`https://github.com/anthropics/claude-code-action/releases/tag/vX.Y.Z`, in particolare le voci di sicurezza e gli
+input cambiati), poi in `review.yml` sostituisci lo SHA (quello della riga con `^{}`, cioè il commit, non il tag) e
+aggiorna il commento con la versione e la data, e la versione nel passo «Pubblica la review». La PR che lo fa
+viene rivista con il revisore vecchio: è voluto.
+
+### Approvazione del deploy dal telefono
+
+Dopo il merge, `deploy.yml` fa:
+
+1. **test** (`tests.yml`), poi **riepilogo** (`deploy/riepilogo.py`): nel riepilogo del run scrive cosa stai
+   approvando (PR incluse dall'ultimo deploy riuscito, migrazioni sì/no, rischi segnalati dal revisore, controlli
+   dopo il deploy). Il riepilogo gira prima della tua approvazione, quindi **non ha alcun accesso a Google
+   Cloud**: legge solo da GitHub. L'avviso che un deploy aspetta l'approvazione arriva dall'app GitHub;
+   PokeVault non manda nulla prima dell'approvazione (servirebbe un accesso a Cloud Run fuori da `production`);
+2. **deploy**, nell'ambiente `production` con *Required reviewers*: aspetta che tu approvi dalla notifica dell'app
+   GitHub (*Prevent self-review* deve restare spento: il deploy parte da un tuo merge). Poi:
+   - backup del database (sotto) per primo, poi job sull'immagine nuova, migrazioni, revisione nuova senza
+     traffico, `/health` sulla revisione nuova, traffico;
+   - **smoke test sull'URL vero** (`deploy/smoke.sh`: `/health`, pagina dell'app, manifest, service worker, API
+     privata che deve rispondere 401);
+   - se `/health` della revisione nuova fallisce il traffico non si sposta; se falliscono lo spostamento o lo
+     smoke, **il traffico torna da solo alla revisione precedente**; le migrazioni
+     restano (sono pensate per funzionare anche con il codice precedente), per tornare indietro anche con il
+     database c'è il backup;
+   - notifica push di PokeVault con l'esito (riuscito, fallito, traffico riportato indietro) e il link al run:
+     la manda il job `cardbot-poll` con `python -m cardbot.jobs.notify <messaggio>`, avviato dall'account del
+     deploy dentro `production`. Arriva solo al proprietario (il primo utente non invitato da un altro). Il
+     comando deve esistere nell'immagine del job: al primo deploy che lo introduce arriva se il deploy è arrivato
+     almeno all'aggiornamento del job (passo 1), altrimenti si salta senza bloccare nulla.
+
+L'account del deploy invece va legato all'ambiente `production`, così Google lo concede solo ai job che hai
+approvato. In due tempi, perché il confronto del subject distingue le maiuscole e un errore fermerebbe i deploy:
+
+1. rilancia `deploy/github-wif.sh` (come sempre): aggiunge la regola per
+   `repo:Narcosasso/newsBot:environment:production` e lascia, per ora, quella vecchia (qualunque job di `main`);
+2. al primo deploy, nel riepilogo del run (passo «Identità del token GitHub») c'è il subject vero: se coincide
+   carattere per carattere con quello sopra, rilancia con `SOLO_PRODUCTION=1` per togliere la regola vecchia.
+   Se il tuo ambiente si chiama diversamente (es. `Production`), aggiungi `GITHUB_ENVIRONMENT=Production`.
+
+Dopo il secondo tempo nessun job fuori da `production` può ottenere credenziali Google: test, riepilogo e revisore
+non ne usano.
+
+**Prima del merge della PR che introduce tutto questo** (altrimenti i deploy si fermano o restano senza revisore):
+
+1. secret del repository `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`);
+2. *Settings > Actions > General* → «Allow GitHub Actions to create and approve pull requests»;
+3. ambiente `production`: secret `NEON_API_KEY` e variabile `NEON_PROJECT_ID` (senza, il backup fallisce e il
+   deploy si ferma prima di toccare il database); *Prevent self-review* spento;
+4. rilancia `deploy/github-wif.sh` (primo dei due tempi sopra; il secondo dopo il primo deploy).
+
+Dopo il merge: `revisione` fra i check obbligatori del ruleset di `main`.
+
+### Backup automatico del database (Neon)
+
+Come primo passo dopo l'approvazione (prima ancora di aggiornare il job, che altrimenti applicherebbe le migrazioni
+nuove alla prossima esecuzione pianificata) ogni deploy crea un branch Neon `backup-AAAA-MM-GG-HHMM-<commit>` dal branch principale
+(`deploy/neon_backup.py`, API di Neon; copia istantanea senza compute, quindi niente ore di calcolo) e cancella i
+backup oltre gli ultimi 5 (il piano Free ha un limite di 10 branch). Cancella solo i branch con esattamente quel
+formato di nome: quelli creati a mano, anche se iniziano con `backup-`, restano. Se il backup fallisce il deploy si ferma prima
+di toccare il database. Serve, nell'ambiente `production` di GitHub (non nel repository, così è usabile solo dopo
+la tua approvazione):
+
+- secret `NEON_API_KEY`: chiave API di Neon, possibilmente limitata al solo progetto (chiave di organizzazione
+  *project-scoped*; una chiave personale vede tutto l'account);
+- variabile `NEON_PROJECT_ID`: impostazioni del progetto su Neon.
+
+Ripristino da un backup: console Neon → *Branches* → branch principale → *Restore* → «from another branch» → il
+branch `backup-…` voluto (Neon tiene una copia dello stato di prima per poter annullare). Prima ferma il controllo
+notturno (`gcloud scheduler jobs pause cardbot-poll-daily --location europe-west1`) e rimetti il servizio sulla
+revisione di quel commit (vedi «Backup, ripristino e tornare indietro»); dopo, `resume`.
+
+### Account in sola lettura (controlli dopo il deploy)
+
+`deploy/lettore.sh` crea `cardbot-reader` con Logs Viewer e Cloud Run Viewer sul progetto e Artifact Registry Reader
+sul solo repository delle immagini: legge log, stato di servizio e job e le immagini, nient'altro (niente segreti,
+IAM, database o modifiche). Lo usa Claude per i controlli dopo il deploy. Attenzione a due cose: i log possono
+contenere dati degli utenti (nomi, carte, richieste), e Cloud Run Viewer mostra le variabili d'ambiente in chiaro
+del servizio (i segreti stanno in Secret Manager e restano fuori). Una volta sola, in Cloud Shell:
+
+```bash
+PROJECT_ID=cardbot-123456 ./deploy/lettore.sh
+```
+
+**Consegna della chiave.** Le chiavi JSON dei service account non scadono da sole. Crea la chiave in Cloud Shell,
+mettila nell'ambiente cloud di Claude e cancella il file:
+
+```bash
+gcloud iam service-accounts keys create lettore.json --iam-account cardbot-reader@cardbot-123456.iam.gserviceaccount.com
+base64 -w0 lettore.json > lettore.b64   # da copiare nella variabile GCP_READER_KEY_B64
+shred -u lettore.json                   # dopo aver copiato: shred -u lettore.b64
+```
+
+Nell'ambiente cloud di Claude (menu dell'ambiente → *Edit* → variabili d'ambiente) crea `GCP_READER_KEY_B64` con il
+contenuto di `lettore.b64`, poi cancella anche quel file. La chiave non va mai in chat, nel repository o su GitHub.
+Le variabili dell'ambiente cloud sono salvate in chiaro (chi può modificare l'ambiente le vede): è il motivo per cui
+l'account può solo leggere, e per la rotazione ogni 90 giorni.
+
+**Rotazione ogni 90 giorni** (metti un promemoria nel calendario alla data di creazione + 90 giorni):
+
+```bash
+SA=cardbot-reader@cardbot-123456.iam.gserviceaccount.com
+gcloud iam service-accounts keys list --iam-account "$SA" --managed-by user   # ID e data delle chiavi
+gcloud iam service-accounts keys create lettore.json --iam-account "$SA"      # chiave nuova
+```
+
+Sostituisci il valore di `GCP_READER_KEY_B64` con la chiave nuova (come sopra), controlla che Claude riesca a
+leggere, poi cancella la vecchia e i file locali:
+
+```bash
+gcloud iam service-accounts keys delete ID-CHIAVE-VECCHIA --iam-account "$SA"
+shred -u lettore.json lettore.b64
+```
+
+**Se non serve più** (o se pensi che la chiave sia uscita dall'ambiente): cancella tutte le chiavi e l'account,
+poi la variabile `GCP_READER_KEY_B64` nell'ambiente cloud.
+
+```bash
+for k in $(gcloud iam service-accounts keys list --iam-account "$SA" --managed-by user --format 'value(name)'); do
+  gcloud iam service-accounts keys delete "$k" --iam-account "$SA" --quiet
+done
+gcloud iam service-accounts delete "$SA"
+```
+
 ### Costi attesi (quote verificate a novembre 2026, ricontrolla le pagine ufficiali)
 
 - **Cloud Run**: il webhook usa la CPU sempre allocata, perché la foto si elabora dopo aver già risposto a Meta.
