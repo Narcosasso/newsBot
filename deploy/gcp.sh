@@ -20,7 +20,7 @@ SERVICE="${SERVICE:-cardbot}"
 JOB="${JOB:-cardbot-poll}"
 REPO="${REPO:-cloud-run-source-deploy}"   # repository delle immagini (nome storico di "run deploy --source")
 ENV_FILE="${ENV_FILE:-.env}"
-SCHEDULE="${SCHEDULE:-0 4,14 * * *}"   # 04:00 prezzi nuovi del giorno; 14:00 PSA 10 e controllo di riserva
+SCHEDULE="${SCHEDULE:-0 4,10,16,22 * * *}"   # ogni 6 ore: CardTrader a ogni giro, Cardmarket del giorno alle 04:00
 TIME_ZONE="${TIME_ZONE:-Europe/Rome}"
 
 RUNTIME_SA="cardbot-runtime@${PROJECT_ID}.iam.gserviceaccount.com"

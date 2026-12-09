@@ -234,3 +234,107 @@ async def test_unmatched_report_text(sessions):
         await sync_catalog(s, FakeCT(), limit=2)
     text = unmatched_report(sessions)
     assert "2/4 espansioni" in text and "Tutte le carte hanno un blueprint" in text
+
+
+# --- prezzi per lingua, condizione, reverse e Zero ---------------------------------------------------------------
+
+from cardbot.db import CtPrice, JobState  # noqa: E402
+from cardbot.prices.ct_prices import compact, summarize, take_snapshot, wanted  # noqa: E402
+
+
+def test_summarize_separates_zero_condition_and_language():
+    s = summarize(fixture("products_4679_it.json")["406751"], "it")
+    assert s[("it", "NM", False, True)] == (1.06, 1.3, 13)      # CardTrader Zero
+    assert s[("it", "NM", False, False)] == (0.11, 0.16, 15)    # altri venditori
+    assert s[("it", "SP", False, True)][2] == 2
+    # Escluse: l'offerta gradata e quelle in altre lingue (il filtro della richiesta non basta a fidarsi).
+    assert sum(n for (_, _, n) in s.values()) == 30
+
+
+class FakeMarket:
+    def __init__(self):
+        self.calls: list[tuple[int, str]] = []
+
+    async def products(self, expansion_id, language):
+        self.calls.append((expansion_id, language))
+        return fixture("products_4679_it.json") if (expansion_id, language) == (4679, "it") else {}
+
+
+def _owned(s, **item):
+    user = s.query(User).first() or User(wa_id="393330000000")
+    s.add(user)
+    s.flush()
+    col = s.query(Collection).filter_by(kind=item.pop("kind", "collection")).first()
+    if col is None:
+        col = Collection(user_id=user.id, name="Mia")
+        s.add(col)
+        s.flush()
+    s.add(CollectionItem(collection_id=col.id, catalog_lang="en", variant="holo", name="x", **item))
+
+
+@pytest.fixture
+def mapped(sessions):
+    with sessions() as s:
+        s.add_all([CtBlueprint(blueprint_id=406751, expansion_id=4679, id_product=907697, name="Gengar ex"),
+                   CtBlueprint(blueprint_id=406742, expansion_id=4679, id_product=907688, name="Gimmighoul"),
+                   CtBlueprint(blueprint_id=1, expansion_id=999, id_product=1, name="Altra")])
+        _owned(s, card_id="30th-090", lang="it", id_product=907697)
+        _owned(s, card_id="30th-090", lang="en", id_product=907697, condition="EX")
+        s.commit()
+    return sessions
+
+
+def test_wanted_only_expansions_and_languages_of_my_cards(mapped):
+    with mapped() as s:
+        plan, bps = wanted(s)
+    assert plan == {4679: {"it", "en"}} and bps == {406751}
+
+
+async def test_snapshot_one_request_per_expansion_and_language(mapped):
+    market = FakeMarket()
+    r = await take_snapshot(mapped, market)
+    assert market.calls == [(4679, "en"), (4679, "it")] and r.requests == 2 and r.blueprints == 1
+    with mapped() as s:
+        rows = s.query(CtPrice).all()
+        assert {r.blueprint_id for r in rows} == {406751}       # Gimmighoul non è mia: non si salva
+        zero = s.query(CtPrice).filter_by(lang="it", condition="NM", zero=True, reverse=False).one()
+        assert (zero.low, zero.median, zero.offers, zero.period) == (1.06, 1.3, 13, "6h")
+    # Rilancio subito dopo: nessuna richiesta (ultima lettura con meno di 5 ore).
+    again = await take_snapshot(mapped, market)
+    assert "salto" in again.status and len(market.calls) == 2
+    await take_snapshot(mapped, market, now=utcnow() + timedelta(hours=6))
+    assert len(market.calls) == 4
+
+
+def test_compaction_after_7_days_one_row_per_day(sessions):
+    from datetime import datetime
+    from cardbot.prices.ct_prices import ROME
+    day = datetime(2026, 11, 20, tzinfo=ROME)
+    with sessions() as s:
+        for h, (low, med, n) in zip((4, 10, 16, 22), ((1.0, 2.0, 10), (0.9, 2.2, 12), (1.1, 1.8, 8), (1.2, 2.1, 10))):
+            s.add(CtPrice(blueprint_id=1, lang="it", condition="NM", reverse=False, zero=True, period="6h",
+                          taken_at=day.replace(hour=h), low=low, median=med, offers=n))
+        s.add(CtPrice(blueprint_id=1, lang="it", condition="NM", reverse=False, zero=True, period="6h",
+                      taken_at=datetime(2026, 12, 8, 10, tzinfo=ROME), low=1, median=2, offers=5))
+        assert compact(s, datetime(2026, 12, 9, 12, tzinfo=ROME)) == 4
+        s.commit()
+        rows = s.query(CtPrice).order_by(CtPrice.taken_at).all()
+        assert [(r.period, r.low, r.median, r.offers) for r in rows] == [("day", 0.9, 2.05, 10), ("6h", 1, 2, 5)]
+        assert compact(s, datetime(2026, 12, 9, 12, tzinfo=ROME)) == 0     # idempotente
+
+
+async def test_job_runs_catalog_then_prices(sessions):
+    from cardbot.jobs.cardtrader import run_all
+
+    class Both(FakeCT, FakeMarket):
+        def __init__(self):
+            FakeCT.__init__(self)
+            FakeMarket.__init__(self)
+
+    with sessions() as s:
+        _owned(s, card_id="30th-090", lang="it", id_product=907697)
+        s.commit()
+    text = await run_all(sessions, Both())
+    assert "4 espansioni lette" in text and "1 richieste al marketplace" in text
+    with sessions() as s:
+        assert s.query(CtPrice).count() > 0 and s.get(JobState, "cardtrader_prices") is not None
