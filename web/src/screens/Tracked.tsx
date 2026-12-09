@@ -6,7 +6,7 @@ import { CardImage, Icon, Spinner } from "../ui";
 
 const flagOf = (code: string) => LANG_CHIPS.find((l) => l.code === code)?.flag ?? code.toUpperCase();
 
-/** Carte seguite (avvisi di prezzo), condivise con il bot WhatsApp. */
+/** Carte seguite (avvisi di prezzo come notifica dell'app), condivise con il bot WhatsApp. */
 export function TrackedList() {
   const [rows, setRows] = useState<TrackingInfo[] | null>(() => cached.tracking()?.trackings ?? null);
   const [error, setError] = useState<string | null>(null);

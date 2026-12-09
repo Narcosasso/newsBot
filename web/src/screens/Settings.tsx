@@ -91,8 +91,10 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setMsg(null);
     try {
-      await api.pushTest();
-      setMsg("Inviata: dovrebbe arrivare tra qualche secondo.");
+      const { sent } = await api.pushTest();
+      setMsg(sent > 1
+        ? `Inviata ai tuoi ${sent} dispositivi: dovrebbe arrivare tra qualche secondo.`
+        : "Inviata: dovrebbe arrivare tra qualche secondo. Se non arriva, controlla le notifiche di PokeVault nelle impostazioni del telefono.");
     } catch (e) {
       setMsg((e as Error).message);
     } finally {
@@ -121,7 +123,8 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
         <p class="muted small">Automatico segue il tema chiaro o scuro del telefono.</p>
 
         <h3><Icon name="bell" size={18} /> Notifiche</h3>
-        <p class="muted small">Gli avvisi sui prezzi delle carte che segui arrivano qui come notifica, oltre che su WhatsApp.</p>
+        <p class="muted small">Gli avvisi arrivano solo come notifica dell'app: prezzi cambiati delle carte che segui, carte
+          della lista desideri sotto il tuo prezzo e proposte di scambio. Attivale su ogni telefono su cui vuoi riceverli.</p>
         {state === "checking" && <p class="muted">Controllo…</p>}
         {state === "needs-home" && (
           <p class="info-box"><Icon name="info" size={18} /><span>Su iPhone le notifiche funzionano solo dall'app sulla
@@ -134,11 +137,13 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
         )}
         {state === "off" && <button class="btn primary" onClick={enable} disabled={busy}>Attiva notifiche</button>}
         {state === "on" && (
-          <div class="row gap">
-            <span class="pill gold">✓ Attive su questo telefono</span>
-            <button class="mini" onClick={test} disabled={busy}>Invia una prova</button>
-            <button class="mini danger" onClick={disable} disabled={busy}>Disattiva</button>
-          </div>
+          <>
+            <div class="row gap">
+              <span class="pill gold">✓ Attive su questo telefono</span>
+              <button class="mini danger" onClick={disable} disabled={busy}>Disattiva</button>
+            </div>
+            <button class="btn ghost" onClick={test} disabled={busy}><Icon name="bell" size={18} /> Invia notifica di prova</button>
+          </>
         )}
         {msg && <p class="small">{msg}</p>}
 
