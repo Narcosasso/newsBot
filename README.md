@@ -883,12 +883,9 @@ Dopo il merge, `deploy.yml` fa:
 
 1. **test** (`tests.yml`), poi **riepilogo** (`deploy/riepilogo.py`): nel riepilogo del run scrive cosa stai
    approvando (PR incluse dall'ultimo deploy riuscito, migrazioni sì/no, rischi segnalati dal revisore, controlli
-   dopo il deploy) e ti manda una notifica push di PokeVault con la versione breve e il link al run. Il riepilogo
-   gira prima della tua approvazione, quindi **non usa l'account del deploy**: legge solo da GitHub, e la notifica
-   parte con l'account `cardbot-notifier` (sotto), che può solo avviare il job `cardbot-poll` con
-   `python -m cardbot.jobs.notify <messaggio>`. Nessun segreto nuovo; arriva solo al proprietario (il primo utente
-   non invitato da un altro). Il comando deve già esistere nell'immagine in produzione: al primo deploy che lo
-   introduce la notifica prima dell'approvazione non arriva;
+   dopo il deploy). Il riepilogo gira prima della tua approvazione, quindi **non ha alcun accesso a Google
+   Cloud**: legge solo da GitHub. L'avviso che un deploy aspetta l'approvazione arriva dall'app GitHub;
+   PokeVault non manda nulla prima dell'approvazione (servirebbe un accesso a Cloud Run fuori da `production`);
 2. **deploy**, nell'ambiente `production` con *Required reviewers*: aspetta che tu approvi dalla notifica dell'app
    GitHub (*Prevent self-review* deve restare spento: il deploy parte da un tuo merge). Poi:
    - backup del database (sotto) per primo, poi job sull'immagine nuova, migrazioni, revisione nuova senza
@@ -899,23 +896,11 @@ Dopo il merge, `deploy.yml` fa:
      smoke, **il traffico torna da solo alla revisione precedente**; le migrazioni
      restano (sono pensate per funzionare anche con il codice precedente), per tornare indietro anche con il
      database c'è il backup;
-   - notifica push con l'esito (riuscito, fallito, traffico riportato indietro).
-
-**Account della notifica** (una volta sola, in Cloud Shell, dopo `deploy/github-wif.sh`):
-
-```bash
-PROJECT_ID=cardbot-123456 GITHUB_REPO_ID=1222941256 ./deploy/notificatore.sh
-```
-
-Crea `cardbot-notifier` con il solo ruolo *Cloud Run Jobs Executor With Overrides* sul job `cardbot-poll` e lo
-collega a GitHub con lo stesso pool di `github-wif.sh`. Poi imposta la variabile `GCP_NOTIFY_SA` che lo script
-stampa. Senza la variabile il riepilogo c'è lo stesso, solo senza notifica (e GitHub ti avvisa comunque che un
-deploy aspetta l'approvazione).
-
-**Rischio da accettare:** «argomenti diversi» vuol dire qualunque comando, eseguito con l'immagine già in produzione
-e l'account `cardbot-runtime` (quindi con accesso al database), e prima della tua approvazione. Lo possono usare solo
-i workflow su `main`, cioè codice già rivisto e mergiato; ma è un accesso più largo della sola notifica. Se preferisci
-non averlo, non lanciare lo script.
+   - notifica push di PokeVault con l'esito (riuscito, fallito, traffico riportato indietro) e il link al run:
+     la manda il job `cardbot-poll` con `python -m cardbot.jobs.notify <messaggio>`, avviato dall'account del
+     deploy dentro `production`. Arriva solo al proprietario (il primo utente non invitato da un altro). Il
+     comando deve esistere nell'immagine del job: al primo deploy che lo introduce arriva se il deploy è arrivato
+     almeno all'aggiornamento del job (passo 1), altrimenti si salta senza bloccare nulla.
 
 L'account del deploy invece va legato all'ambiente `production`, così Google lo concede solo ai job che hai
 approvato. In due tempi, perché il confronto del subject distingue le maiuscole e un errore fermerebbe i deploy:
@@ -926,14 +911,16 @@ approvato. In due tempi, perché il confronto del subject distingue le maiuscole
    carattere per carattere con quello sopra, rilancia con `SOLO_PRODUCTION=1` per togliere la regola vecchia.
    Se il tuo ambiente si chiama diversamente (es. `Production`), aggiungi `GITHUB_ENVIRONMENT=Production`.
 
+Dopo il secondo tempo nessun job fuori da `production` può ottenere credenziali Google: test, riepilogo e revisore
+non ne usano.
+
 **Prima del merge della PR che introduce tutto questo** (altrimenti i deploy si fermano o restano senza revisore):
 
 1. secret del repository `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`);
 2. *Settings > Actions > General* → «Allow GitHub Actions to create and approve pull requests»;
 3. ambiente `production`: secret `NEON_API_KEY` e variabile `NEON_PROJECT_ID` (senza, il backup fallisce e il
    deploy si ferma prima di toccare il database); *Prevent self-review* spento;
-4. rilancia `deploy/github-wif.sh` (primo dei due tempi sopra; il secondo dopo il primo deploy);
-5. facoltativo: `deploy/notificatore.sh` e variabile `GCP_NOTIFY_SA` (leggi il rischio sopra).
+4. rilancia `deploy/github-wif.sh` (primo dei due tempi sopra; il secondo dopo il primo deploy).
 
 Dopo il merge: `revisione` fra i check obbligatori del ruleset di `main`.
 

@@ -4,8 +4,7 @@
     python3 deploy/riepilogo.py <commit in produzione | ""> <commit nuovo>
 
 Scrive nel riepilogo del run (GITHUB_STEP_SUMMARY) cosa si sta approvando: PR incluse, migrazioni, rischi
-segnalati dal revisore nelle review delle PR, controlli dopo il deploy. In GITHUB_OUTPUT mette `message`, la
-versione breve per la notifica push (formato di cardbot.jobs.notify).
+segnalati dal revisore nelle review delle PR, controlli dopo il deploy.
 
 La pagina del run è pubblica: qui finiscono solo titoli delle PR, nomi dei file di migrazione e testo delle
 review (già pubbliche), mai dati del database o segreti. Solo libreria standard.
@@ -13,7 +12,6 @@ review (già pubbliche), mai dati del database o segreti. Solo libreria standard
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import re
@@ -119,23 +117,6 @@ def markdown(s: Summary, repo: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def short(s: Summary) -> tuple[str, str]:
-    """Titolo e testo brevi per la notifica push."""
-    prs = ", ".join(f"#{p}" for p in s.prs) or f"{len(s.commits)} commit"
-    title = f"Deploy da approvare: {prs}"
-    risks = sum(len(v) for v in s.risks.values()) + len(s.unreviewed)
-    parts = [f"Migrazioni: {'sì (backup prima)' if s.migrations else 'no'}",
-             f"Rischi segnalati: {risks}" if risks else "Nessun rischio segnalato"]
-    if s.commits:
-        parts.append(PR_RE.sub("", s.commits[-1]).strip())
-    return title, " · ".join(parts)
-
-
-def encode(title: str, body: str, url: str) -> str:
-    raw = json.dumps({"title": title, "body": body, "url": url}, ensure_ascii=False).encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
-
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print("uso: riepilogo.py <commit in produzione> <commit nuovo>", file=sys.stderr)
@@ -150,12 +131,6 @@ def main(argv: list[str]) -> int:
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(path, "a", encoding="utf-8") as f:
             f.write(text)
-    if path := os.environ.get("GITHUB_OUTPUT"):
-        run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/" \
-                  f"{os.environ.get('GITHUB_RUN_ID', '')}"
-        title, body = short(s)
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(f"message={encode(title, body, run_url)}\n")
     return 0
 
 

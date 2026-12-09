@@ -3,7 +3,7 @@ name: Deploy
 # Pubblica su Cloud Run quando una modifica entra in main, solo se pytest, build e test smoke passano.
 # Nessuna chiave Google: GitHub ottiene un token temporaneo da Google con Workload Identity Federation.
 # Il job «deploy» usa l'ambiente production (Required reviewers): aspetta la tua approvazione. Prima il job
-# «riepilogo» scrive nel riepilogo del run cosa stai approvando e te lo manda come notifica push di PokeVault.
+# «riepilogo» scrive nel riepilogo del run cosa stai approvando; l'avviso arriva dall'app GitHub.
 # Configurazione una tantum: deploy/github-wif.sh (stampa le variabili da impostare su GitHub).
 # Se fallisce a metà: README, «Backup, ripristino e tornare indietro».
 on:
@@ -23,8 +23,7 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   # Cosa stai approvando: PR incluse, migrazioni, rischi segnalati dal revisore, controlli dopo il deploy.
-  # Gira prima dell'approvazione e senza l'account del deploy: legge solo da GitHub. La notifica usa un account a
-  # parte (GCP_NOTIFY_SA, deploy/notificatore.sh) che può solo avviare il job cardbot-poll; senza, viene saltata.
+  # Gira prima dell'approvazione, quindi senza alcun accesso a Google Cloud: legge solo da GitHub.
   riepilogo:
     needs: checks
     runs-on: ubuntu-latest
@@ -32,10 +31,6 @@ jobs:
       contents: read
       actions: read         # ultimo deploy riuscito = commit in produzione
       pull-requests: read   # review del revisore automatico (già pubbliche)
-      id-token: write       # solo per l'account della notifica
-    env:
-      PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-      REGION: ${{ vars.GCP_REGION || 'europe-west1' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,36 +52,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PROD_SHA: ${{ steps.prod.outputs.sha }}
         run: python3 deploy/riepilogo.py "$PROD_SHA" "$GITHUB_SHA"
-
-      - name: Account della notifica configurato?
-        id: notify
-        env:
-          NOTIFY_SA: ${{ vars.GCP_NOTIFY_SA }}
-        run: |
-          if [ -n "$NOTIFY_SA" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"
-          else echo "GCP_NOTIFY_SA non impostata: niente notifica prima dell'approvazione (deploy/notificatore.sh)."; fi
-
-      # Se l'account della notifica è configurato male, si salta la notifica: il deploy non deve fermarsi.
-      - if: steps.notify.outputs.ok == '1'
-        id: notify-auth
-        continue-on-error: true
-        uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_NOTIFY_SA }}
-
-      - if: steps.notify.outputs.ok == '1' && steps.notify-auth.outcome == 'success'
-        continue-on-error: true
-        uses: google-github-actions/setup-gcloud@v2
-
-      # Il comando cardbot.jobs.notify deve già esistere nell'immagine in produzione: al primo deploy che lo
-      # introduce la notifica non parte (non blocca nulla).
-      - name: Notifica push «deploy da approvare»
-        if: steps.notify.outputs.ok == '1' && steps.notify-auth.outcome == 'success'
-        continue-on-error: true
-        run: |
-          gcloud run jobs execute cardbot-poll --project "$PROJECT_ID" --region "$REGION" --async \
-            --args="python,-m,cardbot.jobs.notify,${{ steps.sum.outputs.message }}"
 
   deploy:
     needs: [checks, riepilogo]

@@ -1,4 +1,4 @@
-"""Strumenti del deploy: backup Neon, riepilogo da approvare, notifica push al proprietario (nessuna rete)."""
+"""Strumenti del deploy: backup Neon, riepilogo da approvare, notifica dell'esito al proprietario (nessuna rete)."""
 
 from __future__ import annotations
 
@@ -144,9 +144,6 @@ def test_summary_lists_prs_migrations_and_reviewer_risks(tmp_path, monkeypatch):
     md = riepilogo.markdown(s, "o/r")
     assert "- Foto (#9)" in md and "`0012_ct_images.py`" in md and "Backup Neon" in md
     assert "#9: migrazione nuova su ct_images" in md and "#10: **nessuna review" in md
-    title, body = riepilogo.short(s)
-    assert title == "Deploy da approvare: #9, #10"
-    assert "Migrazioni: sì" in body and "Rischi segnalati: 3" in body
 
 
 def test_summary_when_production_commit_is_unknown(tmp_path, monkeypatch):
@@ -156,13 +153,6 @@ def test_summary_when_production_commit_is_unknown(tmp_path, monkeypatch):
     assert s.prev == "" and s.commits == ["Icone (#10)"] and s.migrations == []
     assert "non noto" in riepilogo.markdown(s, "o/r")
     assert riepilogo.extract_risks("<!-- rischi-deploy -->\nnessuno\n<!-- /rischi-deploy -->") == []
-
-
-def test_summary_message_is_readable_by_the_notify_job(tmp_path, monkeypatch):
-    msg = riepilogo.encode("Deploy da approvare: #9", "Migrazioni: no, nessun rischio", "https://github.com/o/r/run/1")
-    assert "," not in msg   # va dentro --args di gcloud, separato da virgole
-    assert notify.decode(msg) == {"title": "Deploy da approvare: #9", "body": "Migrazioni: no, nessun rischio",
-                                  "url": "https://github.com/o/r/run/1"}
 
 
 @pytest.fixture
