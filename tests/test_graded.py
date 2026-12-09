@@ -203,17 +203,16 @@ class NoChangeGuide:
         return None  # 304: il price guide non è cambiato
 
 
-class Sender:
+class Push:
     def __init__(self):
         self.texts = []
 
-    async def send_text(self, to, text):
-        self.texts.append(text)
-        return "wamid"
+    def has_subscriptions(self, user_id):
+        return True
 
-    async def send_template(self, to, name, lang, params):
-        self.texts.append(" ".join(params))
-        return "wamid"
+    async def send_to_user(self, user_id, title, body, url="/#/collection", tag="prezzi"):
+        self.texts.append(body)
+        return 1
 
 
 @pytest.fixture
@@ -241,12 +240,12 @@ async def test_job_checks_psa10_even_when_cardmarket_is_unchanged(db_with_psa):
         async def by_id(self, tid, language="english", for_chat=False):
             return quote_from_card(card("gengar_30th_search"), language)  # 555 $
 
-    sender = Sender()
-    report = await run_poll(db_with_psa, NoChangeGuide(), sender, "price_alert", "it", graded=Graded())
+    push = Push()
+    report = await run_poll(db_with_psa, NoChangeGuide(), graded=Graded(), push=push)
     assert report.status == "invariato (304)" and report.evaluation.graded_checked == 1
-    assert len(sender.texts) == 1 and "🏅 PSA 10 480,00 $ → 555,00 $ (+15,6%)" in sender.texts[0]
+    assert len(push.texts) == 1 and "🏅 PSA 10 480,00 $ → 555,00 $ (+15,6%)" in push.texts[0]
     # Stesso aggiornamento il giorno dopo: nessun doppione.
-    await run_poll(db_with_psa, NoChangeGuide(), sender, "price_alert", "it", graded=Graded())
+    await run_poll(db_with_psa, NoChangeGuide(), graded=Graded(), push=push)
     with db_with_psa() as s:
         assert s.query(Notification).count() == 1
         assert s.query(TrackingTarget).one().baseline == 555.0
@@ -261,7 +260,7 @@ async def test_news_shows_psa10_in_dollars(db_with_psa):
         async def by_id(self, tid, language="english", for_chat=False):
             return quote_from_card(card("gengar_30th_search"), language)
 
-    await run_poll(db_with_psa, NoChangeGuide(), None, "price_alert", "it", graded=Graded())
+    await run_poll(db_with_psa, NoChangeGuide(), graded=Graded())
     with db_with_psa() as s:
         text = build_news(s, s.query(User).one())
     assert "🏅 PSA 10 *555,00 $*" in text

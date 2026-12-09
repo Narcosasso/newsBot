@@ -194,4 +194,4 @@ def help_text(photos_enabled: bool = True, threshold: str = "10% e 1,00 €", gr
 def welcome_text(photos_enabled: bool = True, threshold: str = "10% e 1,00 €", graded: bool = False) -> str:
     return ("👋 *Ciao! Sono Cardbot.*\n"
             "Ti dico quanto valgono le tue carte Pokémon, lingua per lingua, e ti avviso quando il prezzo "
-            "cambia.\n\n" + help_text(photos_enabled, threshold, graded))
+            "cambia (con le notifiche dell'app PokeVault).\n\n" + help_text(photos_enabled, threshold, graded))

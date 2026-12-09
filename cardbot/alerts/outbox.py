@@ -4,9 +4,11 @@ Idempotenza:
 - uno snapshot per (serie, versione della fonte): rielaborare lo stesso file non crea dati nuovi;
 - una notifica per (target, snapshot), garantita da un vincolo UNIQUE nel database;
 - il valore di riferimento passa al nuovo prezzo nella stessa transazione in cui nasce la notifica;
-- invio "al massimo una volta": la riga passa a "sending" (e viene salvata) PRIMA della chiamata a WhatsApp. Se il
-  processo muore durante l'invio la riga resta "sending" e non viene ritentata. Le righe "failed" (errore esplicito
-  di WhatsApp, quindi messaggio non consegnato) vengono ritentate al giro successivo.
+- invio "al massimo una volta": la riga passa a "sending" (e viene salvata) PRIMA dell'invio della notifica push.
+  Se il processo muore durante l'invio la riga resta "sending" e non viene ritentata. Le righe "failed" (nessun
+  dispositivo l'ha ricevuta) vengono ritentate ai giri successivi, per al massimo 3 giorni;
+- gli avvisi arrivano solo come notifica dell'app: se l'utente non l'ha attivata su nessun dispositivo, la riga passa
+  a "skipped" (non è un errore del job e non viene ritentata).
 """
 
 from __future__ import annotations
@@ -14,7 +16,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Protocol
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -23,14 +24,12 @@ from cardbot.alerts.rules import Change, effective_threshold, evaluate, metric
 from cardbot.alerts.sources import PriceData
 from cardbot.alerts.tracking import PSA10, target_tag
 from cardbot.bot.format import money, pct, trend_icon
-from cardbot.db import Notification, PriceSnapshot, Tracking, TrackingTarget, User, utcnow
+from cardbot.db import Notification, PriceSnapshot, Tracking, TrackingTarget, utcnow
 from cardbot.prices.models import cardmarket_quote
 from cardbot.variants import LABELS_IT
 
 log = logging.getLogger(__name__)
 
-SERVICE_WINDOW = timedelta(hours=24)
-MAX_TEMPLATE_PARAM = 900
 MAX_FAILED_ATTEMPTS_AGE = timedelta(days=3)
 
 
@@ -42,7 +41,7 @@ def series_key(target: TrackingTarget) -> str:
 
 
 def change_line(tracking: Tracking, target: TrackingTarget, change: Change) -> str:
-    """Una riga sola (i parametri dei template WhatsApp non ammettono a capo)."""
+    """Una riga per variazione: il riepilogo push le mette una sotto l'altra."""
     name, _, rest = tracking.label.partition(" · ")
     detail = f"{rest}, {LABELS_IT.get(tracking.variant, tracking.variant)}" if rest else \
         LABELS_IT.get(tracking.variant, tracking.variant)
@@ -147,49 +146,20 @@ def evaluate_targets(session: Session, data: PriceData | None, graded: dict | No
     return report
 
 
-class Sender(Protocol):
-    async def send_text(self, to: str, text: str) -> str | None: ...
-
-    async def send_template(self, to: str, name: str, lang: str, params: list[str]) -> str | None: ...
-
-
 @dataclass
 class SendReport:
-    pushed: int = 0
-    messages: int = 0
+    pushed: int = 0          # dispositivi che hanno ricevuto un riepilogo
+    messages: int = 0        # riepiloghi consegnati (uno per utente)
     notifications_sent: int = 0
+    skipped: int = 0         # notifiche di utenti senza notifiche dell'app attive
     failed: int = 0
-    used_template: int = 0
 
 
-def digest_text(lines: list[str]) -> str:
-    head = "🔔 *Prezzi cambiati!*" if len(lines) > 1 else "🔔 *Prezzo cambiato!*"
-    body = []
-    for line in lines:
-        body += [line, ""]
-    return "\n".join([head, ""] + body + ["Scrivi *novità* per i dettagli o *lista* per le tue carte."])
+async def send_pending(sessions: sessionmaker[Session], push, now: datetime | None = None) -> SendReport:
+    """Un riepilogo per utente, come notifica push dell'app su tutti i suoi dispositivi.
 
-
-def template_params(lines: list[str]) -> list[str]:
-    """Parametri del template: niente a capo (non ammessi da WhatsApp) e lunghezza limitata."""
-    summary, used = "", 0
-    for line in lines:
-        piece = line if not summary else f"; {line}"
-        if len(summary) + len(piece) > MAX_TEMPLATE_PARAM:
-            break
-        summary += piece
-        used += 1
-    if used < len(lines):
-        summary += f"; e altre {len(lines) - used}"
-    return [str(len(lines)), summary.replace("\n", " ")]
-
-
-async def send_pending(sessions: sessionmaker[Session], sender: Sender | None, template: str, template_lang: str,
-                       now: datetime | None = None, push=None) -> SendReport:
-    """Un riepilogo per utente: notifica push dell'app (se attivata) e messaggio WhatsApp.
-
-    Una notifica risulta "sent" se almeno un canale l'ha consegnata. Fuori dalla finestra di 24 ore WhatsApp
-    richiede il template approvato: senza, l'avviso arriva solo come notifica dell'app.
+    "sent" se almeno un dispositivo l'ha ricevuta; "failed" (ritentata al giro dopo) se nessuno l'ha ricevuta;
+    "skipped" se l'utente non ha attivato le notifiche su nessun dispositivo.
     """
     now = now or utcnow()
     report = SendReport()
@@ -202,41 +172,31 @@ async def send_pending(sessions: sessionmaker[Session], sender: Sender | None, t
         for n in rows:
             by_user.setdefault(n.user_id, []).append(n)
         for user_id, notes in by_user.items():
-            user = session.get(User, user_id)
+            if not push.has_subscriptions(user_id):
+                for n in notes:
+                    n.status, n.error = "skipped", "notifiche dell'app non attive"
+                report.skipped += len(notes)
+                session.commit()
+                continue
             for n in notes:
                 n.status = "sending"
             session.commit()  # rivendicate: da qui in poi non verranno mai reinviate in automatico
             lines = [n.text for n in notes]
-            pushed, wamid, error = 0, None, None
-            if push is not None:
-                try:
-                    pushed = await push.send_to_user(user_id, push_title(lines), push_body(lines))
-                except Exception as exc:
-                    log.error("Notifica push fallita per l'utente %s: %s", user_id, exc)
-            whatsapp = sender if not user.wa_id.startswith("app:") else None  # amici dell'app: solo push
-            if whatsapp is not None:
-                in_window = user.last_inbound_at is not None and _aware(user.last_inbound_at) > now - SERVICE_WINDOW
-                try:
-                    if in_window:
-                        wamid = await whatsapp.send_text(user.wa_id, digest_text(lines))
-                    else:
-                        wamid = await whatsapp.send_template(user.wa_id, template, template_lang,
-                                                           template_params(lines))
-                        report.used_template += 1
-                except Exception as exc:  # errore esplicito: il messaggio non è partito
-                    log.error("Invio WhatsApp fallito per l'utente %s: %s", user_id, exc)
-                    error = exc
-            delivered = pushed > 0 or (whatsapp is not None and error is None)
-            if delivered:
+            pushed, error = 0, None
+            try:
+                pushed = await push.send_to_user(user_id, push_title(lines), push_body(lines))
+            except Exception as exc:
+                log.error("Notifica push fallita per l'utente %s: %s", user_id, exc)
+                error = exc
+            if pushed > 0:
                 for n in notes:
-                    n.status, n.wamid, n.sent_at = "sent", wamid or ("push" if pushed else None), now
-                    n.error = str(error)[:500] if error else None
+                    n.status, n.wamid, n.sent_at, n.error = "sent", "push", now, None
                 report.messages += 1
                 report.notifications_sent += len(notes)
                 report.pushed += pushed
             else:
                 for n in notes:
-                    n.status, n.error = "failed", str(error or "nessun canale disponibile")[:500]
+                    n.status, n.error = "failed", str(error or "nessun dispositivo l'ha ricevuta")[:500]
                 report.failed += len(notes)
             session.commit()
     return report
@@ -254,7 +214,3 @@ def push_body(lines: list[str]) -> str:
     body = "\n".join(_plain(x) for x in lines[:4])
     return body + (f"\n…e altre {len(lines) - 4}" if len(lines) > 4 else "")
 
-
-def _aware(dt: datetime) -> datetime:
-    from datetime import UTC
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)

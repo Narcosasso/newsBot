@@ -16,9 +16,6 @@ class Settings(BaseSettings):
     whatsapp_api_version: str = "v25.0"
     # Numeri autorizzati (formato wa_id, es. 393331234567), separati da virgola. Vuoto = nessun filtro.
     allowed_wa_ids: str = ""
-    # Template "utility" approvato per le notifiche oltre la finestra di 24 ore (vedi README).
-    whatsapp_alert_template: str = "price_alert"
-    whatsapp_template_lang: str = "it"
 
     # --- Lettura delle foto ---
     # google: Google Cloud Vision, gratis fino a 1.000 foto/mese (su Cloud Run nessuna chiave da configurare)
