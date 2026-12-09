@@ -276,9 +276,17 @@ Cosa fa oggi (fase 1):
   giapponese per le cinesi), le immagini pubbliche di Scrydex (le stesse di MyDex, verificando che esistano
   davvero: per le mancanti Scrydex mostra il retro di una carta, che viene scartato), poi per le sole carte
   internazionali l'API pubblica di pokemontcg.io (nome e numero, tenendo solo la carta del set con lo stesso
-  totale stampato; senza chiave). Se non c'è nulla compare un riquadro con nome, numero e set. Se Scrydex o
-  pokemontcg.io non rispondono la foto già salvata resta, e il job cerca di nuovo la foto delle carte che non ce
-  l'hanno;
+  totale stampato; senza chiave), infine la foto CardTrader del blueprint collegato (anche per giapponesi e
+  cinesi). Se non c'è nulla compare un riquadro con nome, numero e set. Se Scrydex o pokemontcg.io non rispondono
+  la foto già salvata resta, e il job cerca di nuovo la foto delle carte che non ce l'hanno;
+- **Foto CardTrader** (con `CARDTRADER_TOKEN`): il job scarica, una volta, le foto delle sole carte in collezione,
+  nei desideri o seguite che non hanno una foto da altre fonti, in due formati (anteprima 180×251 px per le
+  miniature, circa 13 KB; grande 500×697 px per la pagina carta, circa 70 KB), le salva nel database (tabella
+  `ct_images`, migrazione 0011) e le serve da `/api/ct-images/<blueprint>/small|large` a chi ha fatto l'accesso:
+  l'app non carica immagini dai server CardTrader. Una foto che CardTrader non ha si riprova dopo 30 giorni; un
+  errore di rete al giro successivo. Fino a 200 carte per giro. Per scaricarle subito e vedere le carte rimaste
+  senza foto, divise fra collezione e desideri:
+  `gcloud run jobs execute cardbot-poll --region europe-west1 --wait --args=python,-m,cardbot.jobs.images,--repair`;
 - **Amici e scambi** (scheda *Amici*):
   - *Invita un amico* (➕ in Amici o in Impostazioni) crea un link valido 7 giorni per una persona: chi lo apre
     sceglie nome e PIN (6-12 cifre, diverso da quello degli altri) e ha subito il suo account, già vostro amico.

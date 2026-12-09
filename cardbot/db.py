@@ -438,6 +438,25 @@ class CtBlueprint(Base):
     id_product: Mapped[int] = mapped_column(Integer, index=True)
     name: Mapped[str] = mapped_column(String(200))
     number: Mapped[str | None] = mapped_column(String(32))
+    image_url: Mapped[str | None] = mapped_column(String(300))   # foto CardTrader (anteprima), dall'export
+
+
+class CtImage(Base):
+    """Foto CardTrader di un blueprint, scaricata e servita da noi: piccola (miniature) e grande (pagina carta).
+
+    Si scarica solo per le carte in collezione, nei desideri o seguite che non hanno una foto da altre fonti.
+    status "missing": CardTrader non ha la foto (o non è un'immagine valida); si riprova dopo un po'.
+    """
+
+    __tablename__ = "ct_images"
+
+    blueprint_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    status: Mapped[str] = mapped_column(String(8), default="ok")
+    small: Mapped[bytes | None] = mapped_column(LargeBinary)
+    large: Mapped[bytes | None] = mapped_column(LargeBinary)
+    content_type: Mapped[str | None] = mapped_column(String(32))
+    source: Mapped[str | None] = mapped_column(String(300))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class CtPrice(Base):

@@ -12,6 +12,7 @@ from typing import Any
 
 from cardbot import images
 from cardbot.catalog.base import Catalog
+from cardbot.prices import ct_images
 from cardbot.recognition.matcher import CardMatcher, normalize_number
 from cardbot.recognition.text_query import parse_query
 
@@ -27,13 +28,16 @@ SET_RE = re.compile(r"^set:\s*(.+)$", re.IGNORECASE)
 def image_url(base: str | None, quality: str = "low") -> str | None:
     """TCGdex dà la base dell'immagine: si aggiunge qualità e formato (low=245px, high=600px).
 
-    Le immagini di riserva di Scrydex hanno formati propri (small / medium)."""
+    Le immagini di riserva hanno formati propri: Scrydex small / medium, pokemontcg.io png / hires, CardTrader
+    (servite da noi) small / large."""
     if not base:
         return None
     if images.is_scrydex(base):
         return images.sized(base, quality)
     if images.is_pokemontcg(base):
         return images.ptcg_sized(base, quality)
+    if ct_images.is_ct(base):
+        return ct_images.ct_sized(base, quality)
     return f"{base}/{quality}.webp"
 
 

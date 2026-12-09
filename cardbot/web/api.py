@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from cardbot import images
 from cardbot.alerts.tracking import CARDMARKET, PSA10, graded_specs, target_specs, upsert_tracking
 from cardbot.accounts import PIN_RE, display_name, is_owner, owner_wa_id, user_by_pin
-from cardbot.db import AppSession, RecentView, Tracking, User, get_or_create_user, utcnow
+from cardbot.db import AppSession, CtImage, RecentView, Tracking, User, get_or_create_user, utcnow
 from cardbot.langs import LANGS
 from cardbot.recognition.quota import bump_user, user_usage
 from cardbot.recognition.vision import VisionError
@@ -290,6 +290,19 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
 
     add_collection_routes(router, current_user, db, container)
     add_custom_image_routes(router, current_user, db, container)
+
+    @router.get("/ct-images/{blueprint_id}/{size}")
+    def ct_image(blueprint_id: int, size: str, user: User = Depends(current_user),
+                 session: Session = Depends(db)) -> Response:
+        """Foto CardTrader salvata da noi: "small" per le miniature, "large" per la pagina carta."""
+        if size not in ("small", "large"):
+            raise HTTPException(404, "Formato non disponibile")
+        row = session.get(CtImage, blueprint_id)
+        data = (row.small if size == "small" else row.large) if row and row.status == "ok" else None
+        if not data:
+            raise HTTPException(404, "Foto non trovata")
+        return Response(data, media_type=row.content_type or "image/jpeg",
+                        headers={"Cache-Control": "private, max-age=2592000", "X-Content-Type-Options": "nosniff"})
     add_browse_routes(router, current_user, db, container)
     add_push_routes(router, current_user, db, container)
     add_news_routes(router, current_user, db)

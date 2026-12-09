@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from cardbot.db import CtExpansion
 from cardbot.prices.cardtrader import CardTraderClient
 from cardbot.prices.ct_catalog import CatalogReport, sync_catalog, unmatched_cards
+from cardbot.prices.ct_images import download_images
 from cardbot.prices.ct_prices import SnapshotReport, take_snapshot
 
 log = logging.getLogger("cardbot.cardtrader")
@@ -73,6 +74,11 @@ async def run_all(sessions: sessionmaker[Session], client: CardTraderClient, for
         log.warning("Mappa CardTrader non aggiornata: %s", exc)
         lines.append(f"CardTrader: mappa non aggiornata ({exc})")
     lines.append(snapshot_summary(await take_snapshot(sessions, client, force=force)))
+    try:  # foto per le carte che non ne hanno da altre fonti (le usa il controllo delle foto che segue nel job)
+        lines.append((await download_images(sessions, client)).summary())
+    except Exception as exc:
+        log.warning("Foto CardTrader non scaricate: %s", exc)
+        lines.append(f"Foto CardTrader: non scaricate ({exc})")
     return "\n".join(lines)
 
 
@@ -87,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     s = get_settings()
     sessions = make_session_factory(make_engine(s.database_url))
+    from cardbot.prices import ct_images
+    ct_images.index.bind(sessions)   # foto CardTrader salvate, nella catena delle foto
     if not args.report:
         if not s.cardtrader_token:
             print("CARDTRADER_TOKEN mancante: niente da fare.")
