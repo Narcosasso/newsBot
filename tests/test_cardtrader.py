@@ -21,6 +21,7 @@ from cardbot.db import (
 )
 from cardbot.prices.cardtrader import BASE, CardTraderClient, CardTraderError, RateLimiter
 from cardbot.prices.ct_catalog import blueprint_rows, sync_catalog, unmatched_cards
+from tests.test_app_api import PIN, make_client  # noqa: F401 (fixture)
 from tests.test_fase2 import _alembic
 
 FIX = Path(__file__).parent / "fixtures" / "cardtrader"
@@ -239,7 +240,7 @@ async def test_unmatched_report_text(sessions):
 # --- prezzi per lingua, condizione, reverse e Zero ---------------------------------------------------------------
 
 from cardbot.db import CtPrice, JobState  # noqa: E402
-from cardbot.prices.ct_prices import compact, summarize, take_snapshot, wanted  # noqa: E402
+from cardbot.prices.ct_prices import ROME as ROME_TZ, compact, summarize, take_snapshot, wanted  # noqa: E402
 
 
 def test_summarize_separates_zero_condition_and_language():
@@ -338,3 +339,49 @@ async def test_job_runs_catalog_then_prices(sessions):
     assert "4 espansioni lette" in text and "1 richieste al marketplace" in text
     with sessions() as s:
         assert s.query(CtPrice).count() > 0 and s.get(JobState, "cardtrader_prices") is not None
+
+
+# --- storico per la pagina carta ---------------------------------------------------------------------------------
+
+def _reading(s, when, median, low=None, lang="it", zero=True, period="6h", condition="NM", offers=10):
+    s.add(CtPrice(blueprint_id=406751, lang=lang, condition=condition, reverse=False, zero=zero, period=period,
+                  taken_at=when, low=low if low is not None else median / 2, median=median, offers=offers))
+
+
+def test_history_ranges_current_change_and_since(sessions):
+    from cardbot.prices.ct_prices import history
+    now = utcnow()
+    with sessions() as s:
+        s.add(CtBlueprint(blueprint_id=406751, expansion_id=4679, id_product=907697, name="Gengar ex"))
+        for days, med in ((20, 1.5), (10, 1.8)):
+            _reading(s, now - timedelta(days=days), med, period="day")
+        for hours, med in ((30, 1.9), (18, 2.1), (12, 2.0), (6, 2.2), (0, 2.4)):
+            _reading(s, now - timedelta(hours=hours), med)
+        _reading(s, now, 0.7, zero=False)
+        _reading(s, now, 3.0, lang="en")
+        s.commit()
+        day = history(s, 907697, "it", range_key="1G", now=now)
+        assert [p["value"] for p in day["points"]] == [2.1, 2.0, 2.2, 2.4] and not day["daily"]
+        assert day["current"]["value"] == 2.4 and day["change"] == {"abs": 0.3, "pct": 14.3} and day["complete"]
+        month = history(s, 907697, "it", range_key="1M", now=now)
+        assert month["daily"] and month["points"][0]["value"] == 1.5 and not month["complete"]
+        assert month["since"] == (now - timedelta(days=20)).astimezone(ROME_TZ).date().isoformat()
+        low = history(s, 907697, "it", metric="low", range_key="1G", now=now)
+        assert low["current"]["value"] == 1.2
+        other = history(s, 907697, "it", zero=False, now=now)
+        assert other["current"]["value"] == 0.7 and other["change"] is None
+        assert set(month["langs"]) == {"it", "en"} and month["conditions"] == ["NM"]
+        assert history(s, 1, "it")["available"] is False
+        assert history(s, 907697, "ja", now=now)["points"] == []
+
+
+def test_history_api(make_client):
+    client, sessions = make_client()
+    with sessions() as s:
+        s.add(CtBlueprint(blueprint_id=406751, expansion_id=4679, id_product=907697, name="Gengar ex"))
+        _reading(s, utcnow(), 2.0)
+        s.commit()
+    assert client.get("/api/cardtrader/907697").status_code == 401
+    assert client.post("/api/login", json={"pin": PIN}).status_code == 200
+    d = client.get("/api/cardtrader/907697?lang=it&range=1S&metric=median&zero=true").json()
+    assert d["available"] and d["current"]["value"] == 2.0 and d["range"] == "1S"

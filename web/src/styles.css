@@ -359,6 +359,13 @@ select.input { appearance: none; }
 
 /* --- grafici ----------------------------------------------------------------------------------------- */
 .chart-title { font-size: 13px; font-weight: 700; color: var(--muted); }
+.ct-now { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.ct-now b { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ct-change { font-weight: 750; font-variant-numeric: tabular-nums; }
+.ct-change.up { color: var(--up); } .ct-change.down { color: var(--down); } .ct-change.flat { color: var(--muted); }
+.ct-filters { display: flex; flex-direction: column; gap: 8px; }
+.ct-filters select.input { width: auto; flex: 1 1 160px; }
+.ct-filters .segmented { flex: 1 1 140px; }
 
 /* --- espansioni e pokédex --------------------------------------------------------------------------- */
 .owned-badge { position: absolute; right: 4px; top: 4px; padding: 1px 6px; border-radius: 9px; font-size: 11px; font-weight: 800;

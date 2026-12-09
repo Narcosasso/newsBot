@@ -175,3 +175,64 @@ def compact(session: Session, now: datetime) -> int:
             session.delete(r)
     session.flush()
     return len(raw)
+
+
+# --- storico per la pagina carta -----------------------------------------------------------------------------------
+
+RANGES = {"1G": timedelta(days=1), "1S": timedelta(days=7), "1M": timedelta(days=30), "6M": timedelta(days=182),
+          "1A": timedelta(days=365)}
+DAILY_FROM = timedelta(days=30)   # da 1 mese in su un punto al giorno (le letture recenti sono ogni 6 ore)
+
+
+def _utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def history(session: Session, id_product: int, lang: str, condition: str = "NM", reverse: bool = False,
+            zero: bool = True, metric: str = "median", range_key: str = "1M", now: datetime | None = None) -> dict:
+    """Serie di una carta per la pagina carta. lang: codice PokeVault (it, en, ja...); condition: scala CardTrader."""
+    now = now or utcnow()
+    span = RANGES.get(range_key, RANGES["1M"])
+    bps = [b for (b,) in session.query(CtBlueprint.blueprint_id).filter_by(id_product=id_product).distinct()]
+    if not bps:
+        return {"available": False, "reason": "Questa carta non è (ancora) collegata a CardTrader."}
+    code = ct_lang(lang) or lang
+    rows = (session.query(CtPrice).filter(CtPrice.blueprint_id.in_(bps), CtPrice.reverse.is_(reverse))
+            .order_by(CtPrice.taken_at).all())
+    if not rows:
+        return {"available": False, "reason": "Nessun prezzo CardTrader salvato per questa carta: le letture "
+                "partono quando la carta è in collezione, nella lista desideri o seguita."}
+    langs = sorted({r.lang for r in rows}, key=lambda c: list(LANG_TO_CT.values()).index(c)
+                   if c in LANG_TO_CT.values() else 99)
+    conditions = [c for c in CONDITIONS.values() if any(r.lang == code and r.condition == c for r in rows)]
+    series = [r for r in rows if r.lang == code and r.condition == condition and r.zero is zero]
+    base = {"available": True, "langs": [LANG_FROM_CT.get(c, c) for c in langs], "conditions": conditions,
+            "lang": lang, "condition": condition, "zero": zero, "metric": metric, "range": range_key}
+    if not series:
+        return base | {"points": [], "current": None, "change": None, "since": None, "complete": False,
+                       "daily": False}
+    value = (lambda r: r.low) if metric == "low" else (lambda r: r.median)
+    start = now - span
+    since = _utc(series[0].taken_at)
+    last = series[-1]
+    in_range = [r for r in series if _utc(r.taken_at) >= start]
+    daily = span >= DAILY_FROM
+    if daily:
+        by_day: dict[date, list[float]] = defaultdict(list)
+        for r in in_range:
+            by_day[_utc(r.taken_at).astimezone(ROME).date()].append(value(r))
+        points = [{"t": d.isoformat(), "value": round(min(v) if metric == "low" else statistics.median(v), 2)}
+                  for d, v in sorted(by_day.items())]
+        if points and _utc(last.taken_at) >= start and points[-1]["t"] == _utc(last.taken_at).astimezone(ROME).date().isoformat():
+            points[-1]["value"] = value(last)   # oggi: l'ultima lettura, come il prezzo attuale mostrato sopra
+    else:
+        points = [{"t": _utc(r.taken_at).isoformat(), "value": value(r)} for r in in_range]
+    change = None
+    if len(points) >= 2 and points[0]["value"]:
+        first, cur = points[0]["value"], value(last)
+        change = {"abs": round(cur - first, 2), "pct": round((cur - first) / first * 100, 1)}
+    return base | {
+        "points": points, "daily": daily, "change": change,
+        "current": {"value": value(last), "at": _utc(last.taken_at).isoformat(), "offers": last.offers},
+        "since": since.astimezone(ROME).date().isoformat(), "complete": since <= start,
+    }

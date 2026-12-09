@@ -199,6 +199,25 @@ export type Graded = {
   }[];
 };
 
+export type CtRange = "1G" | "1S" | "1M" | "6M" | "1A";
+export type CtHistory = {
+  available: boolean;
+  reason?: string;
+  langs?: string[];
+  conditions?: string[];
+  lang?: string;
+  condition?: string;
+  zero?: boolean;
+  metric?: "median" | "low";
+  range?: CtRange;
+  points?: { t: string; value: number }[];
+  daily?: boolean;
+  current?: { value: number; at: string; offers: number } | null;
+  change?: { abs: number; pct: number } | null;
+  since?: string | null;
+  complete?: boolean;
+};
+
 export type FriendCollection = { id: number; name: string; kind: string; cards: number; unique: number; value?: number };
 export type Friend = { id: number; name: string; cards: number; unique: number; collections: FriendCollection[];
   they_have: number; you_have: number };
@@ -354,6 +373,9 @@ const makeApi = (req: Req) => ({
     req<{ ok: boolean }>("/api/push/subscribe", { method: "POST", ...json(sub) }),
   pushUnsubscribe: (endpoint: string) =>
     req<{ ok: boolean }>("/api/push/unsubscribe", { method: "POST", ...json({ endpoint }) }),
+  cardtrader: (idProduct: number, q: { lang: string; variant: string; condition: string; zero: boolean;
+    metric: "median" | "low"; range: CtRange }) =>
+    req<CtHistory>(`/api/cardtrader/${idProduct}?${new URLSearchParams({ ...q, zero: String(q.zero) })}`),
   pushTest: () => req<{ sent: number }>("/api/push/test", { method: "POST" }),
   scan: (image: Blob) =>
     req<ScanResult>("/api/scan", { method: "POST", headers: { "Content-Type": image.type }, body: image }),

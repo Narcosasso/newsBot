@@ -92,6 +92,21 @@ test("pagina carta: prezzi e numero; carta inesistente", async ({ page, expected
   await expect(page.getByRole("button", { name: "Usa una tua foto" })).toBeVisible();
   await noSideScroll(page);
 
+  // Andamento CardTrader: mediana Zero, lingua della mia copia (italiano), Near Mint, periodo 1M.
+  const ct = page.locator(".ct-panel");
+  await expect(ct.locator("h2")).toHaveText("Andamento su CardTrader");
+  await expect(ct.locator(".ct-now b")).toHaveText(/306,50/);
+  await expect(ct).toContainText("Mediana delle offerte CardTrader Zero · Italiano · Near Mint");
+  await expect(ct.locator(".ct-since")).toContainText("Storico disponibile dal");
+  await ct.getByRole("radio", { name: "1G" }).click();
+  await expect(ct.locator(".ct-since")).toHaveCount(0);
+  await expect(ct.locator(".ct-change")).toContainText("+");
+  await ct.getByRole("radio", { name: "Non Zero" }).click();
+  await expect(ct.locator(".ct-now b")).toHaveText(/286,50/);
+  await ct.getByRole("radio", { name: "Minimo" }).click();
+  await expect(ct.locator(".ct-now b")).toHaveText(/261,00/);
+  await noSideScroll(page);
+
   await page.goto("/#/card/en/nope-999");
   await expect(page.getByRole("button", { name: "Cerca una carta" })).toBeVisible();
 });

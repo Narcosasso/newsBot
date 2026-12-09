@@ -10,7 +10,7 @@ from collections import deque
 from datetime import timedelta
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from cardbot.langs import LANGS
 from cardbot.recognition.quota import bump_user, user_usage
 from cardbot.recognition.vision import VisionError
 from cardbot.web.cards import card_detail, card_image, card_label, graded_detail
+from cardbot.prices.ct_prices import history as ct_history
 from cardbot.web.history import cardmarket_history
 from cardbot.web.browse import add_browse_routes, owned_by_card
 from cardbot.web.friends_api import add_friend_routes
@@ -188,6 +189,14 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
     async def graded(lang: str, card_id: str, variant: str = "holo", user: User = Depends(current_user),
                      c=Depends(container)) -> dict[str, Any]:
         return await graded_detail(c.prices, c.fx, lang, card_id, variant)
+
+    @router.get("/cardtrader/{id_product}")
+    def cardtrader_history(id_product: int, lang: str = "it", variant: str = "holo", condition: str = "NM",
+                           zero: bool = True, metric: str = "median", period: str = Query("1M", alias="range"),
+                           user: User = Depends(current_user), session: Session = Depends(db)) -> dict[str, Any]:
+        """Prezzi CardTrader salvati dal job: lingua di stampa, condizione (scala CardTrader), Zero o altri venditori."""
+        return ct_history(session, id_product, lang, condition, variant == "reverse", zero,
+                          "low" if metric == "low" else "median", period)
 
     @router.get("/price-history/{id_product}")
     def price_history(id_product: int, near: float = 0, user: User = Depends(current_user),

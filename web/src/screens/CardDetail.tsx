@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
-import { api, cached, type CardDetail, type CollectionSummary, type Graded, type OwnedItem, type PriceGroup,
-  type TrackingInfo } from "../api";
+import { api, cached, type CardDetail, type CollectionSummary, type CtHistory, type CtRange, type Graded, type OwnedItem,
+  type PriceGroup, type TrackingInfo } from "../api";
 import { CATALOG_BADGE, CONDITIONS, date, flagFor, gain, GRADERS, GRADES, LANG_CHIPS, pct, plural, price, rarity, STAGE_IT,
   trendClass, TYPE_IT } from "../format";
 import { CardImage, Icon, Spinner } from "../ui";
@@ -124,6 +124,8 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
               <PriceNotes groups={variant?.groups ?? []} />
             </section>
 
+            {variant && <CardTraderPanel key={`${detail.id}:${variant.variant}`} detail={detail} variant={variant} />}
+
             <div class="info-list">
               {detail.illustrator && (
                 <button class="info-row" onClick={() => searchFor(detail.illustrator!)}>
@@ -228,6 +230,106 @@ function PriceBlock({ group }: { group: PriceGroup }) {
           {tp.low !== null && <span class="muted"> · da {price(tp.low, tp.currency)}</span>}</div>
       )}
     </div>
+  );
+}
+
+const CT_RANGES: CtRange[] = ["1G", "1S", "1M", "6M", "1A"];
+const CT_CONDITIONS: Record<string, string> = { MT: "Mint", NM: "Near Mint", SP: "Slightly Played",
+  MP: "Moderately Played", PL: "Played", PO: "Poor" };
+const LANG_NAMES: Record<string, string> = { it: "Italiano", en: "Inglese", de: "Tedesco", fr: "Francese", es: "Spagnolo",
+  pt: "Portoghese", ja: "Giapponese", ko: "Coreano", zh: "Cinese" };
+// Condizione della copia (scala Cardmarket) -> scala CardTrader
+const TO_CT: Record<string, string> = { MT: "MT", NM: "NM", EX: "SP", GD: "MP", LP: "PL", PL: "PL", PO: "PO" };
+
+/** Lingua predefinita del grafico: quella della mia copia (collezione, poi desideri), altrimenti la principale. */
+function myLang(detail: CardDetail, variant: string): string {
+  const mine = detail.owned.filter((o) => o.variant === variant && o.lang !== "any");
+  const copy = mine.find((o) => o.kind !== "wishlist") ?? mine[0];
+  if (copy) return copy.lang;
+  return detail.catalog_lang === "ja" ? "ja" : detail.catalog_lang === "zh-tw" ? "zh" : "it";
+}
+
+/** Prodotto Cardmarket della lingua scelta (le internazionali lo condividono, la giapponese ha il suo). */
+function productFor(groups: PriceGroup[], lang: string): number | null {
+  const g = groups.find((x) => x.langs.includes(lang) && x.cardmarket?.id_product) ?? groups.find((x) => x.cardmarket?.id_product);
+  return g?.cardmarket?.id_product ?? null;
+}
+
+/** Andamento su CardTrader: mediana (o minimo) delle offerte nella lingua della mia copia, in Near Mint, venditori
+ *  CardTrader Zero (o gli altri), con i periodi 1G 1S 1M 6M 1A. */
+function CardTraderPanel({ detail, variant }: { detail: CardDetail; variant: CardDetail["variants"][number] }) {
+  const [lang, setLang] = useState(() => myLang(detail, variant.variant));
+  const [condition, setCondition] = useState("NM");
+  const [zero, setZero] = useState(true);
+  const [metric, setMetric] = useState<"median" | "low">("median");
+  const [range, setRange] = useState<CtRange>("1M");
+  const [data, setData] = useState<CtHistory | null>(null);
+  const pid = productFor(variant.groups, lang);
+  useEffect(() => {
+    if (!pid) return;
+    api.cardtrader(pid, { lang, variant: variant.variant, condition, zero, metric, range }).then(setData)
+      .catch((e) => setData({ available: false, reason: (e as Error).message }));
+  }, [pid, lang, condition, zero, metric, range]);
+  if (!pid) return null;
+  const copyCondition = detail.owned.find((o) => o.variant === variant.variant && o.kind !== "wishlist")?.condition;
+  const points = (data?.points ?? []).map((p) => ({ day: p.t, value: p.value }));
+  const change = data?.change;
+  return (
+    <section class="panel ct-panel">
+      <h2>Andamento su CardTrader</h2>
+      {data && !data.available && <p class="muted small">{data.reason}</p>}
+      {data?.available && (
+        <>
+          <div class="ct-now">
+            <b>{data.current ? price(data.current.value) : "—"}</b>
+            {change && <span class={`ct-change ${trendClass(change.pct)}`}>
+              {change.abs >= 0 ? "+" : "−"}{price(Math.abs(change.abs))} ({pct(change.pct)})</span>}
+            <span class="muted small">{change ? `nel periodo ${range}` : ""}</span>
+          </div>
+          <div class="segmented flush" role="radiogroup" aria-label="Periodo">
+            {CT_RANGES.map((r) => (
+              <button role="radio" aria-checked={range === r} class={range === r ? "on" : ""} onClick={() => setRange(r)}>{r}</button>
+            ))}
+          </div>
+          {points.length >= 2
+            ? <PriceChart points={points} height={110} withTime={!data.daily} />
+            : <p class="muted small">{points.length ? "Una sola lettura in questo periodo." : "Nessuna lettura in questo periodo."}</p>}
+          {data.since && !data.complete && <p class="muted small ct-since">Storico disponibile dal {date(data.since)}</p>}
+          <div class="ct-filters">
+            <div class="chips wrap" role="radiogroup" aria-label="Lingua">
+              {(data.langs?.length ? data.langs : [lang]).map((l) => (
+                <button class={`chip ${l === lang ? "on" : ""}`} role="radio" aria-checked={l === lang} onClick={() => setLang(l)}>
+                  {flagFor(l)} {LANG_NAMES[l] ?? l.toUpperCase()}</button>
+              ))}
+            </div>
+            <div class="row gap wrap">
+              <select class="input" aria-label="Condizione" value={condition}
+                onChange={(e) => setCondition((e.target as HTMLSelectElement).value)}>
+                {Object.entries(CT_CONDITIONS).map(([k, v]) => (
+                  <option value={k} disabled={!!data.conditions && !data.conditions.includes(k) && k !== condition}>{v}</option>
+                ))}
+              </select>
+              <div class="segmented flush" role="radiogroup" aria-label="Valore">
+                <button role="radio" aria-checked={metric === "median"} class={metric === "median" ? "on" : ""} onClick={() => setMetric("median")}>Mediana</button>
+                <button role="radio" aria-checked={metric === "low"} class={metric === "low" ? "on" : ""} onClick={() => setMetric("low")}>Minimo</button>
+              </div>
+              <div class="segmented flush" role="radiogroup" aria-label="Venditori">
+                <button role="radio" aria-checked={zero} class={zero ? "on" : ""} onClick={() => setZero(true)}>Zero</button>
+                <button role="radio" aria-checked={!zero} class={!zero ? "on" : ""} onClick={() => setZero(false)}>Non Zero</button>
+              </div>
+            </div>
+          </div>
+          <p class="muted small">
+            {metric === "median" ? "Mediana" : "Minimo"} delle offerte {zero ? "CardTrader Zero" : "degli altri venditori"} ·{" "}
+            {LANG_NAMES[lang] ?? lang} · {CT_CONDITIONS[condition]}{variant.variant === "reverse" ? " · Reverse" : ""}
+            {data.current ? ` · ${data.current.offers} offerte · letto il ${date(data.current.at, true)}` : ""}
+            {copyCondition && TO_CT[copyCondition] && TO_CT[copyCondition] !== condition
+              ? <> · <button class="link" onClick={() => setCondition(TO_CT[copyCondition])}>usa la condizione della tua copia</button></> : null}
+          </p>
+        </>
+      )}
+      {!data && <p class="muted small">Carico…</p>}
+    </section>
   );
 }
 
