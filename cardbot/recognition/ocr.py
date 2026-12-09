@@ -127,7 +127,7 @@ class GoogleVisionReader:
 
     async def _auth(self) -> tuple[dict[str, str], dict[str, str]]:
         if self._api_key:
-            return {}, {"key": self._api_key}
+            return {"x-goog-api-key": self._api_key}, {}   # nell'intestazione, mai nell'indirizzo
         if self._token and self._token[0] > time.monotonic():
             return {"Authorization": f"Bearer {self._token[1]}"}, {}
         try:

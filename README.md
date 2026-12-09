@@ -282,7 +282,7 @@ Cosa fa oggi (fase 1):
 - **Foto CardTrader** (con `CARDTRADER_TOKEN`): il job scarica, una volta, le foto delle sole carte in collezione,
   nei desideri o seguite che non hanno una foto da altre fonti, in due formati (anteprima 180×251 px per le
   miniature, circa 13 KB; grande 500×697 px per la pagina carta, circa 70 KB), le salva nel database (tabella
-  `ct_images`, migrazione 0011) e le serve da `/api/ct-images/<blueprint>/small|large` a chi ha fatto l'accesso:
+  `ct_images`, migrazione 0012) e le serve da `/api/ct-images/<blueprint>/small|large` a chi ha fatto l'accesso:
   l'app non carica immagini dai server CardTrader. Una foto che CardTrader non ha si riprova dopo 30 giorni; un
   errore di rete al giro successivo. Fino a 200 carte per giro. Per scaricarle subito e vedere le carte rimaste
   senza foto, divise fra collezione e desideri:
@@ -601,6 +601,15 @@ Lo script, rilanciabile:
 
 In *WhatsApp → Configuration → Webhook* sostituisci il Callback URL (quello del tunnel locale) con l'URL stampato,
 stesso verify token, *Verify and save*, campo **messages** sottoscritto. Poi scrivi *aiuto* al bot.
+
+### Log senza segreti
+
+Servizio e job scrivono i log con `cardbot.logs.setup_logging()`. Le richieste HTTP di httpx compaiono solo
+quando falliscono (livello WARNING), e un filtro maschera con `***` i segreti in ogni riga, accessi di uvicorn
+compresi: `key=`, `token=`, `access_token=`, `hub.verify_token=`, `Authorization: Bearer …`, `x-goog-api-key`.
+La chiave di Google Vision (`GOOGLE_VISION_API_KEY`, solo in locale) va nell'intestazione `x-goog-api-key`,
+mai nell'indirizzo. Il log delle richieste di Cloud Run, che non passa dall'app, registra comunque l'indirizzo
+completo: la verifica del webhook Meta (`hub.verify_token`) ci finisce una volta, quando colleghi il webhook.
 
 ### Se il bot non risponde
 

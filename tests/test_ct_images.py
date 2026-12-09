@@ -208,12 +208,12 @@ def test_route_serves_both_sizes_only_after_login(make_client):
     assert client.get("/api/ct-images/406751/small").status_code == 401
 
 
-# --- migrazione 0011 ----------------------------------------------------------------------------------------------
+# --- migrazione 0012 ----------------------------------------------------------------------------------------------
 
-def test_migration_0011_is_additive_and_reversible(tmp_path):
+def test_migration_0012_is_additive_and_reversible(tmp_path):
     url = f"sqlite:///{tmp_path / 'm.db'}"
     cfg = _alembic(url)
-    command.upgrade(cfg, "0010")
+    command.upgrade(cfg, "0011")
     with create_engine(url).begin() as conn:
         conn.execute(text("INSERT INTO ct_blueprints (id, blueprint_id, expansion_id, id_product, name) "
                           "VALUES (1, 406751, 4679, 907697, 'Gengar ex')"))
@@ -222,7 +222,7 @@ def test_migration_0011_is_additive_and_reversible(tmp_path):
         assert conn.execute(text("SELECT blueprint_id, image_url FROM ct_blueprints")).all() == [(406751, None)]
         conn.execute(text("INSERT INTO ct_images (blueprint_id, status, fetched_at) VALUES (406751, 'ok', "
                           "'2026-12-09')"))
-    command.downgrade(cfg, "0010")
+    command.downgrade(cfg, "0011")
     with create_engine(url).connect() as conn:
         assert conn.execute(text("SELECT blueprint_id, name FROM ct_blueprints")).all() == [(406751, "Gengar ex")]
         tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
