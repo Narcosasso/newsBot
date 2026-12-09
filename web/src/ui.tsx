@@ -40,12 +40,25 @@ const PATHS: Record<string, ComponentChildren> = {
   refresh: (<><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" /><path d="M19.5 4.5v4h-4" /></>),
   info: (<><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5M12 7.8v.4" /></>),
   logout: (<><path d="M14 5H6.5A1.5 1.5 0 0 0 5 6.5v11A1.5 1.5 0 0 0 6.5 19H14" /><path d="M11 12h9M17 9l3 3-3 3" /></>),
+  "heart-fill": (<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="currentColor" />),
+  lock: (<><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></>),
+  swap: (<><path d="M4 9h15M15.5 5.5L19 9l-3.5 3.5" /><path d="M20 15H5M8.5 11.5L5 15l3.5 3.5" /></>),
+  "arrow-up": (<path d="M12 19V5M6.5 10.5L12 5l5.5 5.5" />),
+  "arrow-down": (<path d="M12 5v14M6.5 13.5L12 19l5.5-5.5" />),
+  "trend-up": (<path d="M6 18L18 6M9.5 6H18v8.5" />),
+  "trend-down": (<path d="M6 6l12 12M18 9.5V18H9.5" />),
+  "trend-flat": (<path d="M4.5 12h15M14 6.5l5.5 5.5-5.5 5.5" />),
+  medal: (<><circle cx="12" cy="14.5" r="5" /><path d="M9 10L6.5 3.5M15 10l2.5-6.5M9.5 3.5h5" /><path d="M12 12.3v4.4" /></>),
 };
 
-export function Icon({ name, size = 22 }: { name: string; size?: number }) {
+/** Icona SVG. Con `size="1em"` (o un'altra misura CSS) diventa un'icona nel testo: alta come le lettere e allineata. */
+export function Icon({ name, size = 22, label }: { name: string; size?: number | string; label?: string }) {
+  const inline = typeof size === "string";
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <svg class={inline ? "ic-inline" : undefined} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+      stroke-linecap="round" stroke-linejoin="round"
+      {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" })}>
+      {label && <title>{label}</title>}
       {PATHS[name]}
     </svg>
   );
@@ -91,7 +104,7 @@ export function CardTile({ card, dimMissing = false, hideSet = false }: { card: 
     <button class={`tile ${missing ? "missing" : ""}`} onClick={() => openCard(card.catalog_lang, card.id)}>
       <div class="tile-img">
         <CardImage src={card.image} alt={card.name} sub={card.number_label ?? card.number} />
-        {!!card.owned && <span class="owned-badge" title="Ce l'hai">✓{card.owned > 1 ? ` ${card.owned}` : ""}</span>}
+        {!!card.owned && <span class="owned-badge" title="Ce l'hai"><Icon name="check" size="1em" />{card.owned > 1 ? ` ${card.owned}` : ""}</span>}
       </div>
       <span class="tile-name">{card.name}</span>
       <span class="tile-sub">
@@ -137,7 +150,7 @@ export function SortBar({ options, value, desc, onChange, compact = false }: {
         <b>{options.find((o) => o.id === value)?.label}</b>
       </label>
       <button class="sort-dir" onClick={() => onChange(value, !desc)} aria-label={desc ? "Decrescente" : "Crescente"}>
-        {compact ? (desc ? "↓" : "↑") : desc ? "↓ decrescente" : "↑ crescente"}
+        <Icon name={desc ? "arrow-down" : "arrow-up"} size="1em" />{compact ? "" : desc ? " decrescente" : " crescente"}
       </button>
     </div>
   );

@@ -11,7 +11,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from cardbot.alerts.tracking import target_tag
+from cardbot.alerts.tracking import PSA10, target_tag
 from cardbot.db import Collection, CollectionItem, Notification, TrackingTarget, User, utcnow
 
 DAYS = 60
@@ -36,7 +36,9 @@ def news_for(session: Session, user: User, days: int = DAYS) -> list[dict[str, A
         out.append({
             "kind": "price", "id": f"n{n.id}", "at": _iso(n.created_at), "name": name, "where": where,
             "card_id": tracking.card_id, "catalog_lang": tracking.catalog_lang, "variant": tracking.variant,
-            "tag": target_tag(t), "currency": t.currency or "EUR", "old": n.old_value, "new": n.new_value,
+            "tag": target_tag(t), "langs": [x for x in (t.langs or "").split(",") if x],
+            "graded": "PSA 10" if t.source == PSA10 else None,
+            "currency": t.currency or "EUR", "old": n.old_value, "new": n.new_value,
             "pct": round((n.new_value - n.old_value) / n.old_value * 100, 1) if n.old_value else None,
             "delivery": DELIVERY.get(n.status, n.status), "delivered": n.status == "sent",
         })

@@ -22,6 +22,14 @@ const SHOTS: Shot[] = [
     await page.evaluate(() => window.scrollBy(0, -60));
   } },
   { name: "carta", open: go("#/card/en/sv03.5-199", ".panel h2") },
+  { name: "carta-prezzi", open: async (page) => {
+    await go("#/card/en/sv03.5-199", ".panel h2")(page);
+    await page.locator(".price-trend").first().scrollIntoViewIfNeeded();
+  } },
+  { name: "carta-copie", open: async (page) => {
+    await go("#/card/en/sv03.5-199", ".panel h2")(page);
+    await page.locator(".owned-row, .panel:has(.owned-row)").first().scrollIntoViewIfNeeded();
+  } },
   { name: "ricerca", open: async (page) => {
     await go("#/search", ".searchbar input")(page);
     await page.locator(".searchbar input").fill("Charizard ex");
@@ -35,6 +43,22 @@ const SHOTS: Shot[] = [
     await go("#/friends", ".list-row")(page);
     await page.locator(".list .list-row").first().click();
     await expect(page.locator(".modal-card")).toBeVisible();
+  } },
+  { name: "amico", open: async (page) => {
+    await go("#/friends", ".list-row")(page);
+    await page.locator(".list-row", { hasText: "Marco" }).last().click();
+    await expect(page.locator("h2.section").first()).toBeVisible();
+  } },
+  { name: "amico-carte", open: async (page) => {
+    await go("#/friends", ".list-row")(page);
+    await page.locator(".list-row", { hasText: "Marco" }).last().click();
+    await page.getByRole("button", { name: /Le mie carte|Carte/ }).first().click();
+    await expect(page.locator(".tile").first()).toBeVisible();
+  } },
+  { name: "seguite", open: async (page) => {
+    await go("#/collection", ".grid .tile")(page);
+    await page.getByRole("button", { name: "Seguite" }).click();
+    await page.waitForTimeout(300);
   } },
   { name: "impostazioni", open: async (page) => {
     await go("#/collection", ".grid .tile")(page);

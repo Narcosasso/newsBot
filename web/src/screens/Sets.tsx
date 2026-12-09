@@ -5,9 +5,9 @@ import { go } from "../nav";
 import { CardGrid, Header, Icon, SetLogo, SortBar, type SortOption, Spinner, sortBy } from "../ui";
 
 const LANGS = [
-  { id: "en", label: "🇬🇧 Internazionali" },
-  { id: "ja", label: "🇯🇵 Giapponesi" },
-  { id: "zh", label: "🇨🇳 Cinesi" },
+  { id: "en", label: "Internazionali" },
+  { id: "ja", label: "Giapponesi" },
+  { id: "zh", label: "Cinesi" },
 ];
 const LIST_SORTS: SortOption[] = [
   { id: "release", label: "Uscita (per serie)", desc: true },

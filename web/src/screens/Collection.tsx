@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, cached, type ChecklistResult, type CollectionDetail, type CollectionItem, type CollectionSummary, type ImportReport } from "../api";
-import { CATALOG_BADGE, CONDITIONS, date, dayMonth, flagFor, gain, LANG_CHIPS, pct, plural, price, trendClass } from "../format";
+import { CATALOG_BADGE, CONDITIONS, date, dayMonth, gain, pct, plural, price, trendClass } from "../format";
 import { COLLECTION_CHANGED, go, openCard } from "../nav";
+import { Flag, FLAG_NAMES } from "../flags";
 import { CardImage, Header, Icon, RarityMark, SortBar, type SortOption, Spinner, sortBy } from "../ui";
 import { ChecklistImport, ImportChooser } from "./ImportList";
 import { SettingsSheet } from "./Settings";
@@ -124,9 +125,9 @@ export function CollectionScreen() {
       {list && (list.length > 0 || selected === FOLLOWED) && (
         <div class="chips">
           {list.map((c) => (
-            <button class={`chip ${selected === c.id ? "on" : ""}`} onClick={() => setSelected(c.id)}>{c.kind === "wishlist" ? "❤ " : ""}{c.name}</button>
+            <button class={`chip ${selected === c.id ? "on" : ""}`} onClick={() => setSelected(c.id)}>{c.kind === "wishlist" && <><Icon name="heart-fill" size="1em" /> </>}{c.name}</button>
           ))}
-          <button class={`chip ${selected === FOLLOWED ? "on" : ""}`} onClick={() => setSelected(FOLLOWED)}>🔔 Seguite</button>
+          <button class={`chip ${selected === FOLLOWED ? "on" : ""}`} onClick={() => setSelected(FOLLOWED)}><Icon name="bell" size="1em" /> Seguite</button>
         </div>
       )}
       {list && list.length === 0 && selected !== FOLLOWED && (
@@ -148,8 +149,8 @@ export function CollectionScreen() {
         <div class="modal" onClick={() => setListResult(null)}>
           <div class="modal-card" onClick={(e) => e.stopPropagation()}>
             <h2>Lista importata</h2>
-            {listResult.owned > 0 && <p>✓ {plural(listResult.owned, "carta segnata", "carte segnate")} come tue in <b>{listResult.collection_name}</b>.</p>}
-            {listResult.wished > 0 && <p>❤ {plural(listResult.wished, "carta", "carte")} nella lista desideri.</p>}
+            {listResult.owned > 0 && <p><Icon name="check" size="1em" /> {plural(listResult.owned, "carta segnata", "carte segnate")} come tue in <b>{listResult.collection_name}</b>.</p>}
+            {listResult.wished > 0 && <p><Icon name="heart-fill" size="1em" /> {plural(listResult.wished, "carta", "carte")} nella lista desideri.</p>}
             {listResult.skipped > 0 && <p class="muted small">{plural(listResult.skipped, "carta era", "carte erano")} già in collezione: non le ho toccate.</p>}
             <p class="muted small">Foto e prezzi arrivano in qualche secondo.</p>
             <button class="btn primary" onClick={() => setListResult(null)}>Ok</button>
@@ -255,7 +256,7 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
         </div>
         <div class="value-sub">
           {plural(data.cards, "carta", "carte")} · {plural(data.unique, "diversa", "diverse")}
-          {data.kind !== "wishlist" && <> · {data.visibility === "friends" ? "👥 vista dagli amici" : "🔒 privata"}</>}
+          {data.kind !== "wishlist" && <> · {data.visibility === "friends" ? <><Icon name="users" size="1em" /> vista dagli amici</> : <><Icon name="lock" size="1em" /> privata</>}</>}
           {data.unpriced > 0 && !data.pending_prices && <> · {data.unpriced} senza prezzo</>}
         </div>
         {data.purchase && (() => {
@@ -295,7 +296,7 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
                 <button onClick={async () => {
                   const r = await api.privacy(id, { visibility: data.visibility === "friends" ? "private" : "friends" });
                   setData({ ...data, ...r });
-                }}>{data.visibility === "friends" ? "👥 Visibile agli amici · rendi privata" : "🔒 Privata · mostra agli amici"}</button>
+                }}>{data.visibility === "friends" ? <><Icon name="users" size="1em" /> Visibile agli amici · rendi privata</> : <><Icon name="lock" size="1em" /> Privata · mostra agli amici</>}</button>
               )}
               {data.kind !== "wishlist" && data.visibility === "friends" && (
                 <button onClick={async () => {
@@ -329,7 +330,7 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
         {langs.length > 1 && <span class="chip-sep" />}
         {langs.length > 1 && ["all", ...langs].map((l) => (
           <button class={`chip ${lang === l ? "on" : ""}`} onClick={() => setLang(l)}>
-            {l === "all" ? "Tutte le lingue" : `${LANG_CHIPS.find((x) => x.code === l)?.flag ?? ""} ${l.toUpperCase()}`}
+            {l === "all" ? "Tutte le lingue" : FLAG_NAMES[l] ?? l.toUpperCase()}
           </button>
         ))}
       </div>
@@ -343,7 +344,7 @@ function CollectionView({ id, onChanged }: { id: number; onChanged: () => void }
           <button class="tile" onClick={() => openCard(i.catalog_lang, i.card_id)}>
             <div class="tile-img">
               <CardImage src={i.image} alt={i.name} sub={i.number_label} />
-              <span class="lang-flag" title={`Lingua: ${i.lang}`}>{flagFor(i.lang)}</span>
+              <span class="lang-flag"><Flag code={i.lang} /></span>
               {i.quantity > 1 && <span class="qty">×{i.quantity}</span>}
               {i.needs_review && <span class="flag-review">?</span>}
               <span class={`cond ${i.grading_company ? "graded" : ""}`}

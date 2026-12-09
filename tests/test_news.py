@@ -16,7 +16,7 @@ def test_news_lists_price_and_wishlist_alerts_newest_first(make_client):
         ("price", "Charizard ex"), ("wish", "Pikachu"), ("price", "Charizard ex")]
     latest = items[0]
     assert latest["where"] == "151 006/165" and latest["old"] == 4.0 and latest["new"] == 3.2
-    assert latest["pct"] == -20.0 and latest["tag"] == "🇮🇹"
+    assert latest["pct"] == -20.0 and latest["tag"] == "🇮🇹" and latest["langs"] == ["it"] and latest["graded"] is None
     assert latest["delivered"] is False and latest["delivery"] == "notifica non arrivata"
     assert items[2]["delivered"] is True and items[2]["delivery"] == "notifica inviata"
     wish = items[1]

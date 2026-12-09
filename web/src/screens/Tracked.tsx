@@ -1,10 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, cached, type TrackingInfo } from "../api";
-import { LANG_CHIPS, price } from "../format";
+import { price } from "../format";
 import { openCard } from "../nav";
+import { Flags } from "../flags";
 import { CardImage, Icon, Spinner } from "../ui";
 
-const flagOf = (code: string) => LANG_CHIPS.find((l) => l.code === code)?.flag ?? code.toUpperCase();
 
 /** Carte seguite (avvisi di prezzo come notifica dell'app), condivise con il bot WhatsApp. */
 export function TrackedList() {
@@ -34,7 +34,7 @@ export function TrackedList() {
                 <div class="target-list">
                   {t.targets.map((x) => (
                     <span class="target">
-                      <span class="target-tag">{x.source === "psa10" ? "PSA 10" : x.langs.map(flagOf).join(" ")}</span>
+                      <span class="target-tag">{x.source === "psa10" ? <><Icon name="medal" size="1em" /> PSA 10</> : <Flags codes={x.langs} />}</span>
                       {price(x.baseline, x.currency)}
                     </span>
                   ))}
