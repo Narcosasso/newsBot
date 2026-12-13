@@ -144,6 +144,7 @@ def add_friend_routes(router: APIRouter, current_user: Callable, db: Callable, c
         if not PIN_RE.match(pin):
             raise HTTPException(422, "Il PIN deve avere da 6 a 12 cifre.")
         if pin == c.settings.app_pin or user_by_pin(session, pin) is not None:
+            guard.fail()
             raise HTTPException(422, "Questo PIN è già usato da qualcuno: scegline un altro.")
         user = User(wa_id=f"app:{secrets.token_hex(8)}", display_name=body.name.strip(), pin_hash=hash_pin(pin),
                     invited_by=inv.created_by)
