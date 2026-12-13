@@ -39,25 +39,61 @@ MAX_RECENT = 30
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
 
+MAX_GLOBAL_FAILURES = 50    # ultima difesa: errori di tutti gli IP insieme in LOCK_SECONDS
+MAX_TRACKED_IPS = 5000
+
+
 class LoginGuard:
-    """Blocca i tentativi di indovinare il PIN: dopo 5 errori in 15 minuti, stop per 15 minuti."""
+    """Blocca i tentativi di indovinare il PIN: dopo 5 errori in 15 minuti, stop di 15 minuti solo per
+    quell'IP. In più un blocco globale, con soglia alta, come ultima difesa."""
 
     def __init__(self) -> None:
-        self.failures: deque[float] = deque()
-        self.locked_until = 0.0
+        self.failures: dict[str, deque[float]] = {}
+        self.locked: dict[str, float] = {}
+        self.global_failures: deque[float] = deque()
+        self.global_locked_until = 0.0
 
-    def check(self) -> None:
-        if time.monotonic() < self.locked_until:
+    @staticmethod
+    def client_ip(request: Request) -> str:
+        """L'ULTIMO valore di X-Forwarded-For (aggiunto dal front end di Google; il primo è falsificabile),
+        altrimenti l'indirizzo della connessione."""
+        last = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        if last:
+            return last
+        return request.client.host if request.client else "?"
+
+    def check(self, ip: str) -> None:
+        now = time.monotonic()
+        if now < self.global_locked_until or now < self.locked.get(ip, 0.0):
             raise HTTPException(429, "Troppi tentativi: riprova tra qualche minuto.")
 
-    def fail(self) -> None:
+    def _prune(self, now: float) -> None:
+        for ip in [i for i, until in self.locked.items() if until <= now]:
+            del self.locked[ip]
+        for ip in [i for i, f in self.failures.items() if not f or f[-1] < now - LOCK_SECONDS]:
+            del self.failures[ip]
+        while len(self.failures) >= MAX_TRACKED_IPS:     # tetto: via l'IP con l'errore più vecchio
+            del self.failures[min(self.failures, key=lambda i: self.failures[i][-1])]
+        while len(self.locked) >= MAX_TRACKED_IPS:
+            del self.locked[min(self.locked, key=self.locked.__getitem__)]
+
+    def fail(self, ip: str) -> None:
         now = time.monotonic()
-        self.failures.append(now)
-        while self.failures and self.failures[0] < now - LOCK_SECONDS:
-            self.failures.popleft()
-        if len(self.failures) >= MAX_FAILURES:
-            self.locked_until = now + LOCK_SECONDS
-            self.failures.clear()
+        if len(self.failures) >= MAX_TRACKED_IPS or len(self.locked) >= MAX_TRACKED_IPS:
+            self._prune(now)
+        recent = self.failures.setdefault(ip, deque())
+        recent.append(now)
+        while recent and recent[0] < now - LOCK_SECONDS:
+            recent.popleft()
+        if len(recent) >= MAX_FAILURES:
+            self.locked[ip] = now + LOCK_SECONDS
+            del self.failures[ip]
+        self.global_failures.append(now)
+        while self.global_failures and self.global_failures[0] < now - LOCK_SECONDS:
+            self.global_failures.popleft()
+        if len(self.global_failures) >= MAX_GLOBAL_FAILURES:
+            self.global_locked_until = now + LOCK_SECONDS
+            self.global_failures.clear()
 
 
 def _hash(token: str) -> str:
@@ -117,14 +153,15 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
         pin = c.settings.app_pin
         if not pin:
             raise HTTPException(503, "App non configurata: manca APP_PIN.")
-        guard.check()
+        ip = guard.client_ip(request)
+        guard.check(ip)
         entered = body.pin.strip()
         if hmac.compare_digest(entered.encode(), pin.encode()):
             user = app_user(session, c)          # proprietario
         else:
             user = user_by_pin(session, entered) if PIN_RE.match(entered) else None  # amico invitato
         if user is None:
-            guard.fail()
+            guard.fail(ip)
             raise HTTPException(401, "PIN errato")
         start_session(session, user, request, response)
         return {"ok": True}
