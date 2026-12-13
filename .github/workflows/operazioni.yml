@@ -8,7 +8,9 @@ name: Operazioni
 #   GitHub «operazioni», con Workload Identity Federation (nessuna chiave). Le usa un passo fisso, non il modello;
 #   il modello legge solo il riepilogo già ripulito da deploy/operazioni.py e non ha comandi né rete;
 # - prima del modello le credenziali vengono cancellate dal disco;
-# - la issue la pubblica un job separato con GITHUB_TOKEN, solo dopo il filtro di credenziali e dati personali.
+# - l'esito del modello è letto dal file dell'esecuzione (mai da output o variabili, che finirebbero nel log
+#   pubblico) e passa al job «pubblica» solo se supera il filtro di credenziali e dati personali; la issue la
+#   pubblica quel job con GITHUB_TOKEN.
 # Doppio cron: GitHub usa solo UTC, il job «orario» lascia passare solo quello che cade alle 07:30 italiane.
 on:
   schedule:
@@ -51,7 +53,7 @@ jobs:
       contents: read
       id-token: write   # token Google dell'account in sola lettura (solo nell'ambiente operazioni)
     outputs:
-      esito: ${{ steps.claude.outputs.structured_output }}
+      esito: ${{ steps.esito.outputs.esito }}   # solo dopo il filtro (base64)
     env:
       PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION || 'europe-west1' }}
@@ -135,6 +137,31 @@ jobs:
             --disallowedTools "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task"
             --json-schema '{"type":"object","additionalProperties":false,"required":["problemi","gravita","titolo","corpo"],"properties":{"problemi":{"type":"boolean"},"gravita":{"type":"string","enum":["alta","media","bassa","nessuna"]},"titolo":{"type":"string"},"corpo":{"type":"string"}}}'
 
+      # L'esito arriva dal file dell'esecuzione dell'azione (il percorso non è sensibile), non da un'espressione:
+      # così, se il filtro lo blocca, il testo non compare nel log pubblico.
+      - name: Esito filtrato
+        id: esito
+        env:
+          EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, sys
+          msgs = json.load(open(os.environ["EXEC_FILE"], encoding="utf-8"))
+          v = next((m.get("structured_output") for m in reversed(msgs)
+                    if m.get("type") == "result" and m.get("structured_output")), None)
+          if not isinstance(v, dict):
+              sys.exit("Il modello non ha dato un esito leggibile.")
+          with open("esito.txt", "w", encoding="utf-8") as f:
+              f.write(json.dumps(v, ensure_ascii=False))
+          if subprocess.run(["python3", ".github/ufficio/ufficio.py", "filtro", "esito.txt"]).returncode:
+              sys.exit(1)
+          enc = base64.b64encode(json.dumps(v).encode()).decode()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"esito={enc}\n")
+          print("Esito: " + ("problemi trovati" if v.get("problemi") else "nessun problema"))
+          PY
+          rm -f esito.txt
+
   pubblica:
     needs: controllo
     runs-on: ubuntu-latest
@@ -154,8 +181,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 - <<'PY'
-          import json, os, subprocess, sys
-          v = json.loads(os.environ.get("ESITO") or "{}")
+          import base64, json, os, subprocess, sys
+          v = json.loads(base64.b64decode(os.environ.get("ESITO") or "").decode() or "{}")
           if not v.get("problemi"):
               print("Nessun problema in produzione nelle ultime 24 ore.")
               sys.exit(0)

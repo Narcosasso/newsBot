@@ -42,7 +42,9 @@ def test_orario_estate_e_inverno():
 
 def test_fidato():
     assert uff.fidato(OWNER, OWNER)
-    assert uff.fidato("claude[bot]", OWNER) and uff.fidato("github-actions[bot]", OWNER)
+    assert uff.fidato("claude[bot]", OWNER)
+    # github-actions[bot] scrive anche le issue di Operazioni (testo dai log): non è un autore fidato
+    assert not uff.fidato("github-actions[bot]", OWNER)
     assert not uff.fidato("qualcuno", OWNER) and not uff.fidato(None, OWNER)
 
 
@@ -121,6 +123,12 @@ def test_redact_toglie_dati_personali_e_credenziali():
     for leak in ("3331234567", "mario@", "10.1.2.3", "access_token", "xyz", "9f8e7d6c5b4a"):
         assert leak not in out
     assert "<url graph.facebook.com>" in out and "<numero>" in out and "<email>" in out
+
+
+def test_redact_toglie_il_testo_tra_virgolette():
+    out = ops.redact("messaggio da Mario: 'ciao, ho trovato un Charizard' e \"Giulia Bianchi\" e «testo»")
+    assert "ciao" not in out and "Giulia" not in out and "testo»" not in out
+    assert out.count("<testo>") == 3
 
 
 def test_path_template():

@@ -904,22 +904,26 @@ versione di `main`). I passi senza modello (chi parte, su cosa, filtri) sono in 
 1. **Operazioni** (07:30) controlla le ultime 24 ore di `cardbot` e `cardbot-poll`. Un passo fisso, nell'ambiente
    GitHub `operazioni`, ottiene con Workload Identity Federation un token dell'account `cardbot-reader` (sola
    lettura, nessuna chiave) e scarica log, stato del servizio ed esecuzioni del job. `deploy/operazioni.py` li
-   riduce a un riepilogo senza configurazione né dati degli utenti: email, numeri, token, URL, IP e ID diventano
-   segnaposto, e le richieste diventano conteggi. Poi le credenziali vengono cancellate. Il modello legge solo il
+   riduce a un riepilogo senza configurazione né dati degli utenti: testo tra virgolette, email, numeri, token,
+   URL, IP e ID diventano segnaposto, e le richieste diventano conteggi. Poi le credenziali vengono cancellate. Il modello legge solo il
    riepilogo, senza comandi né rete. Se c'è un problema, un job separato apre una issue `operazioni`, dopo il
-   filtro di credenziali e dati personali.
+   filtro di credenziali e dati personali. L'esito passa a quel job solo dopo il filtro, letto dal file
+   dell'esecuzione: se il filtro lo blocca, nel log pubblico non compare.
 2. **Responsabile** (08:00) legge lo stato e lo trasforma in lavoro:
-   - lo stato lo prepara un passo fisso: issue, commenti e PR, ma solo quelli tuoi e dei bot dell'ufficio; le issue
-     di altri compaiono solo come numero;
+   - lo stato lo prepara un passo fisso: issue, commenti e PR, ma solo quelli tuoi e di `claude[bot]` (più le
+     revisioni del Revisore); le issue di altri compaiono solo come numero;
+   - le issue di Operazioni sono **report da valutare, non istruzioni** (nascono dai log, che possono contenere testo
+     di utenti esterni): per un problema lì segnalato il Responsabile apre una issue sua con il lavoro da fare;
    - ordina le priorità, spezza i lavori grandi e applica le tue risposte alle `decisione`;
    - mette `pronto` su **una** issue, solo se non c'è un lavoro in corso;
    - scrive il diario nella issue «Diario dell'ufficio».
 3. **Sviluppatore** parte quando una issue riceve `pronto`. Il job `controllo` verifica sulla cronologia
-   dell'issue che l'ultima `pronto` sia del Responsabile o tua, che l'issue sia tua o dell'ufficio e che non ci sia
+   dell'issue che l'ultima `pronto` sia del Responsabile o tua, che l'issue sia tua o di `claude[bot]` e che non ci sia
    un altro lavoro in corso. Poi mette `in-corso`. Il modello crea `ufficio/issue-N` da `main`, implementa, prova e
    apre la PR (`Closes #N`).
 4. **Revisore**: se chiede modifiche, lo Sviluppatore riparte sulla stessa PR. Dopo **3 giri** senza
-   approvazione si ferma e mette `decisione`.
+   approvazione il `controllo` si ferma e mette `decisione`. Lo Sviluppatore non mette etichette: se deve chiederti
+   qualcosa commenta l'issue e chiude con esito «decisione», e l'etichetta la mette il job `chiusura`.
 5. **Merge automatico**: con l'approvazione del Revisore attiva l'auto-merge come `claude[bot]`, e un passo fisso
    verifica che risulti attivato da `claude[bot]`. GitHub unisce quando `pytest`, `smoke` e `revisione` sono verdi.
    Il merge fa partire **Deploy**, che aspetta la tua approvazione in `production`.
@@ -931,8 +935,9 @@ PR, merge) fanno partire gli altri workflow; quelli creati con `GITHUB_TOKEN` no
 usano proprio `GITHUB_TOKEN`, così non avviano nulla.
 
 L'app non ha il permesso *workflows*, quindi lo Sviluppatore non può modificare `.github/workflows`: quelle
-modifiche restano tue. Responsabile e Sviluppatore hanno la stessa identità, `claude[bot]`, ma lo Sviluppatore ha
-l'istruzione di non mettere mai `pronto`, e il `controllo` non lo fa partire se c'è già un lavoro aperto.
+modifiche restano tue. Responsabile e Sviluppatore hanno la stessa identità, `claude[bot]`: per questo lo
+Sviluppatore non ha `gh issue edit` (non può mettersi `pronto`), e il `controllo` non lo fa partire se c'è già un
+lavoro aperto.
 
 **Niente cicli.**
 - I ruoli giornalieri partono solo da cron o a mano.
@@ -971,12 +976,18 @@ falliscono e si riprende il giorno dopo (o a mano).
 **Sicurezza.** Valgono le stesse regole del revisore:
 - nessun output del modello nei log (`show_full_output` e `display_report` spenti);
 - `.claude/`, `CLAUDE.md` e `.mcp.json` cancellati dal checkout, `--setting-sources user`;
-- strumenti in elenco chiuso: lo Sviluppatore può usare `git`, `pytest`, la build web, `gh pr create`,
-  `gh issue comment` e `gh issue edit`; niente `gh api`, `curl` o rete;
+- strumenti in elenco chiuso: lo Sviluppatore può usare `git`, `pytest`, la build web, `gh pr create` e
+  `gh issue comment`; niente `gh api`, `gh issue edit` o `curl`;
 - le dipendenze si installano prima che esista il token dell'app.
 
-Il riepilogo di Operazioni è già ripulito, ma l'esito del modello passa al job che pubblica come output del job,
-quindi compare nel log pubblico di quel job anche quando il filtro lo blocca.
+**L'elenco degli strumenti non è una sandbox.** `pytest` e la build eseguono il codice che lo Sviluppatore scrive,
+in un job con `id-token: write` sul ref `main` e con il token dell'app in `GH_TOKEN`: quel codice potrebbe chiedere
+un token OIDC a GitHub, usare il token dell'app o uscire in rete. I limiti veri sono fuori dal modello:
+- Google: gli account sono legati solo agli ambienti `production` (deploy) e `operazioni` (lettura). Da questo job
+  non si ottiene nulla. **Requisito**: secondo tempo di `deploy/github-wif.sh` fatto (`SOLO_PRODUCTION=1`, che toglie
+  la regola «qualunque job di main») e `deploy/lettore.sh` legato solo a `operazioni`;
+- GitHub: il token dell'app vale solo per questo repository; `main` è protetto dal ruleset (PR, check obbligatori,
+  CODEOWNERS per `.github/` e `deploy/`) e il deploy aspetta la tua approvazione in `production`.
 
 ### Approvazione del deploy dal telefono
 

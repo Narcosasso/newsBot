@@ -11,7 +11,12 @@ name: Sviluppatore
 #
 # Identità: il job «sviluppo» non passa github_token all'azione, che ottiene con OIDC un token dell'app Claude
 # ufficiale: branch, commit e PR sono di claude[bot] e fanno partire Test e Revisione (con GITHUB_TOKEN no).
-# L'app non ha il permesso «workflows»: lo Sviluppatore non può modificare .github/workflows.
+# L'app non ha il permesso «workflows»: lo Sviluppatore non può modificare .github/workflows. Non ha nemmeno
+# «gh issue edit»: ha la stessa identità del Responsabile e potrebbe mettersi «pronto» da solo; chiede una decisione
+# con l'esito strutturato, e l'etichetta la mette il job «chiusura».
+# Attenzione: il modello esegue codice (pytest, build) in un job con id-token: write e ref main. Per questo gli
+# account Google sono legati solo agli ambienti production e operazioni (deploy/github-wif.sh con
+# SOLO_PRODUCTION=1, deploy/lettore.sh): un token di questo job non ottiene nulla da Google.
 # L'auto-merge lo attiva il workflow «Merge automatico» dopo l'approvazione del Revisore.
 on:
   issues:
@@ -78,6 +83,8 @@ jobs:
       issues: read
       pull-requests: read
       id-token: write   # token dell'app Claude (claude[bot]) per branch, commit e PR
+    outputs:
+      dichiarato: ${{ steps.claude.outputs.structured_output }}   # solo {"esito": "pr"|"decisione"}
     env:
       ISSUE: ${{ needs.controllo.outputs.issue }}
       PR: ${{ needs.controllo.outputs.pr }}
@@ -147,17 +154,19 @@ jobs:
             (giro ${{ needs.controllo.outputs.giro }} di 3). Correggi i problemi dell'ultima revisione e
             le richieste del proprietario, prova, fai commit e git push sullo stesso branch. Non aprire un'altra PR.
             Se ritieni che una richiesta del Revisore sia sbagliata, non ignorarla: spiegalo con
-            gh issue comment ${{ needs.controllo.outputs.issue }} e metti «decisione» (gh issue edit --add-label).
+            gh issue comment ${{ needs.controllo.outputs.issue }} e chiudi con esito «decisione».
 
-            Ti fermi con «decisione» (commento con la domanda, gh issue edit --add-label decisione) se il lavoro
+            Ti fermi con esito «decisione» (prima un commento con la domanda, gh issue comment) se il lavoro
             richiede segreti, IAM, permessi, modifiche a .github/workflows, una dipendenza nuova non prevista,
-            una scelta di prodotto o di schema non scritta nell'issue. Non mettere mai «pronto». Non attivare
-            l'auto-merge e non fare merge: lo fa il workflow «Merge automatico» dopo l'approvazione.
+            una scelta di prodotto o di schema non scritta nell'issue. Le etichette le mette il workflow, non tu.
+            Non attivare l'auto-merge e non fare merge: lo fa il workflow «Merge automatico».
+            Esito finale: «pr» se hai aperto o aggiornato la PR, «decisione» se ti sei fermato.
           claude_args: >-
             --model claude-sonnet-5-5 --effort medium --max-turns 80 --setting-sources user
             --append-system-prompt-file ${{ runner.temp }}/regole.md
-            --allowedTools "Read,Glob,Grep,Edit,Write,MultiEdit,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git checkout:*),Bash(git switch:*),Bash(git branch:*),Bash(git rm:*),Bash(git mv:*),Bash(git push:*),Bash(git fetch:*),Bash(git merge:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(alembic:*),Bash(npm --prefix web run build:*),Bash(ls:*),Bash(gh pr create:*),Bash(gh issue comment:*),Bash(gh issue edit:*)"
-            --disallowedTools "NotebookEdit,WebFetch,WebSearch,Task,Bash(gh api:*),Bash(gh pr merge:*),Bash(curl:*),Bash(wget:*),Bash(git push --force:*),Bash(git push -f:*)"
+            --allowedTools "Read,Glob,Grep,Edit,Write,MultiEdit,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git checkout:*),Bash(git switch:*),Bash(git branch:*),Bash(git rm:*),Bash(git mv:*),Bash(git push:*),Bash(git fetch:*),Bash(git merge:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(alembic:*),Bash(npm --prefix web run build:*),Bash(ls:*),Bash(gh pr create:*),Bash(gh issue comment:*)"
+            --disallowedTools "NotebookEdit,WebFetch,WebSearch,Task,Bash(gh api:*),Bash(gh issue edit:*),Bash(gh pr merge:*),Bash(curl:*),Bash(wget:*),Bash(git push --force:*),Bash(git push -f:*)"
+            --json-schema '{"type":"object","additionalProperties":false,"required":["esito"],"properties":{"esito":{"type":"string","enum":["pr","decisione"]}}}'
 
   # Se lo Sviluppatore non lascia una PR (errore, limiti, si è fermato), l'issue non resta «in-corso» per sempre.
   chiusura:
@@ -179,4 +188,5 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           ISSUE: ${{ needs.controllo.outputs.issue }}
           ESITO: ${{ needs.sviluppo.result }}
+          DICHIARATO: ${{ needs.sviluppo.outputs.dichiarato }}
         run: python3 .github/ufficio/ufficio.py chiusura

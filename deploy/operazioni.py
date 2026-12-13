@@ -8,7 +8,9 @@ Uso (nel workflow operazioni.yml, dopo i comandi gcloud dell'account in sola let
 Legge logs.json (gcloud logging read), service.json (gcloud run services describe) e executions.json
 (gcloud run jobs executions list). Il modello vede SOLO il riepilogo scritto qui:
 - dal servizio prende revisioni, traffico e condizioni, mai la configurazione (variabili d'ambiente comprese);
-- i messaggi dei log sono raggruppati e ripuliti (email, numeri, token, URL, IP, ID lunghi diventano segnaposto);
+- i messaggi dei log sono raggruppati e ripuliti (testo tra virgolette, email, numeri, token, URL, IP, ID lunghi
+  diventano segnaposto). I nomi scritti fuori dalle virgolette non si riconoscono: il modello ha l'istruzione di non
+  copiare mai righe di log, e prima di pubblicare c'è il filtro di ufficio.py;
 - le richieste HTTP diventano conteggi per stato, metodo e percorso generalizzato, senza query né parametri.
 Solo libreria standard.
 """
@@ -26,6 +28,8 @@ MAX_GROUPS = 25         # gruppi di messaggi per livello
 MAX_CHARS = 30_000      # tetto del riepilogo
 
 _REDACTIONS = [
+    # Testo libero tra virgolette (messaggi degli utenti, nomi di carte e persone nei log): via per intero.
+    (re.compile(r"'[^'\n]{1,500}'|\"[^\"\n]{1,500}\"|«[^»\n]{1,500}»"), "<testo>"),
     (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "<email>"),
     (re.compile(r"\b[a-z][a-z0-9+.-]*://([^/\s?#:@]+@)?([^/\s?#:]+)[^\s\"'<>]*", re.I), r"<url \2>"),
     (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"),
