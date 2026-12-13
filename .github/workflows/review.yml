@@ -6,9 +6,13 @@ name: Revisione
 # ruleset di main, quindi l'auto-merge aspetta l'approvazione oltre a pytest e smoke.
 #
 # Sicurezza (il repository è pubblico e il job usa CLAUDE_CODE_OAUTH_TOKEN, il token dell'abbonamento Claude):
-# - pull_request_target: il workflow e il passo che pubblica la review vengono sempre da main, così una PR non
-#   può cambiare il revisore per approvarsi da sola; il codice della PR viene solo letto, mai eseguito;
-# - solo PR da branch di questo repository (le PR da fork non partono: niente token per codice di terzi);
+# - evento pull_request (GitHub limita pull_request_target sui repository pubblici): per le PR da branch di
+#   questo repository i segreti ci sono e GITHUB_TOKEN può scrivere la review; il codice della PR viene solo
+#   letto, mai eseguito;
+# - le PR da fork non vengono riviste (job saltato, e allow_fork_prs spento nell'azione): GitHub non dà loro
+#   i segreti né un token con scrittura, e il check «revisione» resta rosso;
+# - con pull_request gira la versione di questo file della PR: una PR potrebbe modificare il revisore. Per questo
+#   .github/ è in CODEOWNERS e le PR che lo toccano richiedono l'approvazione del proprietario (ruleset di main);
 # - prima dell'agente si cancellano dal checkout .claude/, CLAUDE.md, .mcp.json (impostazioni, hook e istruzioni
 #   scritti dalla PR) e l'agente carica solo le impostazioni utente (--setting-sources user);
 # - diff e log sono preparati da un passo normale: l'agente ha solo Read, Glob e Grep (niente shell, scrittura, rete);
@@ -18,7 +22,7 @@ name: Revisione
 #
 # Versione dell'azione: fissata a uno SHA di commit (README, «Revisione automatica» → come aggiornarla).
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
@@ -80,6 +84,8 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           show_full_output: "false"
           display_report: "false"
+          allow_fork_prs: "false"
+          allowed_bots: "claude"   # PR aperte dallo Sviluppatore (claude[bot]): vanno riviste anche quelle
           prompt: |
             Sei il revisore della pull request #${{ github.event.pull_request.number }} del repository pubblico
             ${{ github.repository }} (bot WhatsApp e PWA PokeVault: FastAPI, SQLAlchemy/Alembic, Preact; deploy su
@@ -101,6 +107,7 @@ jobs:
                delle collezioni esistenti, downgrade presente, compatibilità con il codice della revisione
                precedente (il deploy applica le migrazioni prima di spostare il traffico).
             4. Permessi: permissions dei workflow minime, uso di secrets e id-token, pull_request_target,
+               modifiche a .github/ (in particolare a questo revisore: segnalale sempre come "da valutare"),
                IAM/gcloud negli script, endpoint API senza controllo di accesso o che espongono dati di altri
                utenti.
             5. Sicurezza in generale: injection (SQL, shell, HTML), SSRF, upload, CORS, cookie.
@@ -112,7 +119,8 @@ jobs:
             PR (es. "migrazione su tabella grande", "nuova variabile d'ambiente necessaria"), oppure lista vuota.
             Scrivi tutto in italiano. Non riportare mai nell'output valori di segreti, anche se ne trovi.
           claude_args: >-
-            --model claude-sonnet-5-5
+            --model claude-opus-5-5
+            --effort medium
             --max-turns 40
             --setting-sources user
             --allowedTools "Read,Glob,Grep"
@@ -164,7 +172,7 @@ jobs:
           lines += ["### Rischi per il deploy", "<!-- rischi-deploy -->"]
           lines += [f"- {r}" for r in (v.get("deploy_risks") or [])] or ["- nessuno"]
           lines += ["<!-- /rischi-deploy -->", "",
-                    f"_Revisore: anthropics/claude-code-action v1.0.285 sul commit {os.environ['HEAD_SHA'][:7]}._"]
+                    f"_Revisore: anthropics/claude-code-action v1.0.285, Opus 5.5, sul commit {os.environ['HEAD_SHA'][:7]}._"]
           body = "\n".join(lines)
           # Ultima difesa: se il testo sembra contenere una credenziale (es. per istruzioni nascoste nella PR),
           # niente review pubblica.

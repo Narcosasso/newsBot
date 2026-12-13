@@ -844,13 +844,17 @@ e dati veri nel repository pubblico, segreti nei log, migrazioni, permessi e sic
 `github-actions[bot]` (approvazione o richiesta di modifiche, con i **rischi per il deploy** in una sezione a parte)
 e il check `revisione`, verde solo se approva.
 
-- Il workflow parte con `pull_request_target`: la sua definizione e il passo che pubblica la review vengono sempre
-  da `main`, quindi una PR non può modificare il revisore per approvarsi. Il codice della PR viene solo letto.
-  Conseguenza: una PR che modifica `review.yml` viene rivista con la versione di `main`; la nuova vale dalla PR dopo.
+- Il workflow parte con `pull_request` (GitHub limita `pull_request_target` sui repository pubblici). Il revisore
+  è Opus 5.5 con ragionamento medio (`--effort medium`). Il codice della PR viene solo letto, mai eseguito.
+- Con `pull_request` gira la versione di `review.yml` della PR stessa: una PR potrebbe modificare il revisore per
+  farsi approvare. Il blocco è `.github/CODEOWNERS` (`.github/` e `deploy/` sono del proprietario) insieme
+  all'opzione del ruleset di `main` *Require review from Code Owners*: le PR che toccano quei file aspettano la tua
+  approvazione. Le PR che apri tu stesso non le puoi approvare: per quelle serve il bypass del ruleset per
+  *Repository admin* (solo «for pull requests»), come per il merge manuale.
 - Prima dell'agente il workflow cancella dal checkout `.claude/`, `CLAUDE.md`, `CLAUDE.local.md` e `.mcp.json`, e
   l'agente carica solo le impostazioni utente (`--setting-sources user`): una PR non può aggiungere hook, permessi,
   server MCP o istruzioni al proprio revisore.
-- Le PR da fork non vengono riviste (niente token per codice di terzi).
+- Le PR da fork non vengono riviste (niente segreti né scrittura per codice di terzi): il check `revisione` resta rosso.
 - Nei log pubblici non finisce l'output dell'agente (`show_full_output` e `display_report` spenti).
 - Costo: nessuno a consumo, le revisioni usano i limiti d'uso dell'abbonamento Claude (come una sessione di
   Claude Code). Se i limiti sono esauriti la revisione fallisce e la PR resta ferma finché non si rilancia.
