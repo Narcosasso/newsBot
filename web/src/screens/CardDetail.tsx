@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, cached, type CardDetail, type CollectionSummary, type CtHistory, type CtRange, type Graded, type OwnedItem,
   type PriceGroup, type TrackingInfo } from "../api";
 import { CATALOG_BADGE, CONDITIONS, date, gain, GRADERS, GRADES, LANG_CHIPS, pct, plural, price, rarity, STAGE_IT,
@@ -6,8 +6,40 @@ import { CATALOG_BADGE, CONDITIONS, date, gain, GRADERS, GRADES, LANG_CHIPS, pct
 import { Flag } from "../flags";
 import { CardImage, Icon, Spinner } from "../ui";
 import { PriceChart } from "../chart";
-import { collectionChanged } from "../nav";
+import { cardNeighbours, type CardRef, collectionChanged, stepCard } from "../nav";
 import { searchFor } from "./Search";
+
+/** Precarica la pagina (prezzi compresi) e la foto grande di una carta vicina: le frecce la aprono subito. */
+const warmed = new Set<string>();
+function warm(ref: CardRef) {
+  const key = `${ref.lang}:${ref.id}`;
+  if (warmed.has(key)) return;
+  warmed.add(key);
+  if (ref.image) new Image().src = ref.image;
+  api.card(ref.lang, ref.id).then((d) => { if (d.image) new Image().src = d.image; }).catch(() => warmed.delete(key));
+}
+
+/** Uno swipe orizzontale vale solo se parte fuori da grafici, schede scorrevoli e campi, ed è netto e veloce. */
+const NO_SWIPE = ".chart, .ct-chart, .chips, .segmented, input, select, textarea, .modal-card";
+function useSwipe(onLeft: () => void, onRight: () => void) {
+  const start = useRef<{ x: number; y: number; t: number } | null>(null);
+  return {
+    onTouchStart: (e: TouchEvent) => {
+      const t = e.touches[0];
+      start.current = e.touches.length === 1 && !(e.target as Element).closest(NO_SWIPE)
+        ? { x: t.clientX, y: t.clientY, t: Date.now() } : null;
+    },
+    onTouchEnd: (e: TouchEvent) => {
+      const s0 = start.current;
+      start.current = null;
+      if (!s0) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - s0.x, dy = t.clientY - s0.y;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - s0.t > 700) return;
+      if (dx < 0) onLeft(); else onRight();
+    },
+  };
+}
 
 export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: string; onClose: () => void }) {
   const [detail, setDetail] = useState<CardDetail | null>(() => cached.card(lang, id) ?? null);
@@ -54,6 +86,28 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
 
   const variant = detail?.variants[vIdx];
 
+  // Frecce: carta precedente e successiva della lista da cui è stata aperta (collezione, set, ricerca, desideri…).
+  const nav = cardNeighbours(lang, id);
+  const body = useRef<HTMLDivElement>(null);
+  const goPrev = () => { if (nav.prev && !photoSheet) stepCard(nav.prev); };
+  const goNext = () => { if (nav.next && !photoSheet) stepCard(nav.next); };
+  const swipe = useSwipe(goNext, goPrev);
+  useEffect(() => { body.current?.scrollTo({ top: 0 }); }, [lang, id]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || (e.target as Element)?.closest?.("input, select, textarea")) return;
+      if (e.key === "ArrowLeft") goPrev();
+      else if (e.key === "ArrowRight") goNext();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  useEffect(() => {   // a carta caricata: precarica le due vicine
+    if (!detail) return;
+    if (nav.prev) warm(nav.prev);
+    if (nav.next) warm(nav.next);
+  }, [detail?.id, nav.prev?.id, nav.next?.id]);
+
   return (
     <div class="sheet">
       <div class="sheet-bar">
@@ -69,7 +123,7 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
         api.card(lang, id).then(setDetail).catch(() => {});
       }} />}
 
-      <div class="sheet-body">
+      <div class="sheet-body" ref={body} {...swipe}>
         {error && !detail && (
           <div class="empty">
             <Icon name="dex" size={48} />
@@ -88,8 +142,17 @@ export function CardDetailScreen({ lang, id, onClose }: { lang: string; id: stri
           <div class="card-layout">
           <div class="card-side">
             <div class="hero">
-              <CardImage src={detail.image} alt={detail.name} class="big"
-                sub={`${detail.number}${detail.set.official ? `/${detail.set.official}` : ""} · ${detail.set.name}`} />
+              <div class="hero-stage">
+                <CardImage src={detail.image} alt={detail.name} class="big"
+                  sub={`${detail.number}${detail.set.official ? `/${detail.set.official}` : ""} · ${detail.set.name}`} />
+                {nav.total > 1 && <>
+                  <button class="round card-step prev" onClick={goPrev} disabled={!nav.prev} aria-label="Carta precedente">
+                    <Icon name="back" /></button>
+                  <button class="round card-step next" onClick={goNext} disabled={!nav.next} aria-label="Carta successiva">
+                    <Icon name="chevron" /></button>
+                </>}
+              </div>
+              {nav.total > 1 && <p class="hero-note card-pos">{nav.pos + 1} di {nav.total}</p>}
               {detail.image_from_other_lang && (
                 <p class="hero-note">Foto della versione {detail.catalog_lang === "zh-tw" ? "giapponese" : "inglese"}: quella in questa lingua non è disponibile.</p>
               )}

@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { openCard } from "./nav";
+import { type CardRef, openCard } from "./nav";
 import type { CardSummary } from "./api";
 import { CATALOG_BADGE, rarity, rarityIcon } from "./format";
 
@@ -98,10 +98,13 @@ export function RarityMark({ value }: { value: string | null | undefined }) {
   return icon ? <span class={`rarity-mark ${icon.tone}`} title={rarity(value)}>{icon.glyph}</span> : null;
 }
 
-export function CardTile({ card, dimMissing = false, hideSet = false }: { card: CardSummary; dimMissing?: boolean; hideSet?: boolean }) {
+export const cardRefs = (cards: CardSummary[]): CardRef[] => cards.map((c) => ({ lang: c.catalog_lang, id: c.id, image: c.image }));
+
+export function CardTile({ card, dimMissing = false, hideSet = false, list }: {
+  card: CardSummary; dimMissing?: boolean; hideSet?: boolean; list?: CardRef[] }) {
   const missing = dimMissing && !card.owned;
   return (
-    <button class={`tile ${missing ? "missing" : ""}`} onClick={() => openCard(card.catalog_lang, card.id)}>
+    <button class={`tile ${missing ? "missing" : ""}`} onClick={() => openCard(card.catalog_lang, card.id, list)}>
       <div class="tile-img">
         <CardImage src={card.image} alt={card.name} sub={card.number_label ?? card.number} />
         {!!card.owned && <span class="owned-badge" title="Ce l'hai"><Icon name="check" size="1em" />{card.owned > 1 ? ` ${card.owned}` : ""}</span>}
@@ -116,8 +119,12 @@ export function CardTile({ card, dimMissing = false, hideSet = false }: { card: 
   );
 }
 
-export function CardGrid({ cards, dimMissing = false, hideSet = false }: { cards: CardSummary[]; dimMissing?: boolean; hideSet?: boolean }) {
-  return <div class="grid">{cards.map((c) => <CardTile key={`${c.catalog_lang}:${c.id}`} card={c} dimMissing={dimMissing} hideSet={hideSet} />)}</div>;
+/** Griglia di carte; le frecce della pagina carta scorrono `list` (di solito le carte stesse, nell'ordine mostrato). */
+export function CardGrid({ cards, dimMissing = false, hideSet = false, list }: {
+  cards: CardSummary[]; dimMissing?: boolean; hideSet?: boolean; list?: CardRef[] }) {
+  const refs = list ?? cardRefs(cards);
+  return <div class="grid">{cards.map((c) =>
+    <CardTile key={`${c.catalog_lang}:${c.id}`} card={c} dimMissing={dimMissing} hideSet={hideSet} list={refs} />)}</div>;
 }
 
 export function Header({ title, right }: { title: string; right?: ComponentChildren }) {

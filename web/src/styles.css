@@ -620,3 +620,15 @@ img.card-img.loaded { animation: fade-in 0.25s ease; }
 .flags .flag { vertical-align: 0; }
 .flag-text { font-size: .8em; font-weight: 750; letter-spacing: .02em; }
 .tile-img .lang-flag .flag { height: 12px; width: 16px; vertical-align: top; }
+/* Frecce tra le carte della lista da cui si è aperta la pagina (ai lati della foto). */
+.hero-stage { position: relative; }
+.card-step { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 40px; height: 40px;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.card-step.prev { left: -44px; }
+.card-step.next { right: -44px; }
+.card-step:disabled { opacity: .3; }
+.card-pos { margin-top: 6px; font-variant-numeric: tabular-nums; }
+@media (min-width: 900px) {
+  .card-step.prev { left: 8px; }
+  .card-step.next { right: 8px; }
+}

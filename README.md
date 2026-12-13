@@ -195,7 +195,10 @@ Cosa fa oggi (fase 1):
   (Cina continentale) non sono ancora nel catalogo;
 - **Scheda carta**: immagine, prezzi Cardmarket per lingua (prezzo di mercato, minimo, media vendite,
   andamento 7 e 30 giorni), **carte gradate** per società e voto (PSA, CGC, BGS, TAG, ACE…) convertite in euro
-  col cambio BCE del giorno, statistiche, set, link a Cardmarket / TCGplayer / eBay;
+  col cambio BCE del giorno, statistiche, set, link a Cardmarket / TCGplayer / eBay. Aperta da una lista
+  (collezione, espansione, ricerca, desideri, amici, carte seguite) ha le **frecce** per passare alla carta
+  precedente o successiva nell'ordine e coi filtri della lista, con «N di M»; anche swipe orizzontale sul telefono
+  e tasti ← → sul computer. Le due vicine vengono precaricate. «Chiudi» torna sempre alla lista;
 - **Segui questa carta**: scegli le lingue e se seguire anche il PSA 10; gli avvisi arrivano come notifica
   dell'app (vedi «Notifiche»);
 - **Scansiona**: scanner dal vivo con la fotocamera. Inquadri la carta nel riquadro e, quando resta ferma, la

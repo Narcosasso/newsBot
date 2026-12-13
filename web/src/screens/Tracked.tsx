@@ -26,7 +26,8 @@ export function TrackedList() {
         {rows?.map((t) => {
           const [name, rest] = t.label.split(" · ");
           return (
-            <button class="list-row" onClick={() => openCard(t.catalog_lang, t.card_id)}>
+            <button class="list-row" onClick={() => openCard(t.catalog_lang, t.card_id,
+              rows.map((x) => ({ lang: x.catalog_lang, id: x.card_id, image: x.image ?? null })))}>
               <CardImage src={t.image ?? null} alt={name} class="thumb" />
               <div class="list-main">
                 <div class="strong">{name}</div>
