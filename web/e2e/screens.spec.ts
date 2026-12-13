@@ -14,6 +14,14 @@ const go = (hash: string, ready: string) => async (page: Page) => {
   await expect(page.locator(ready).first()).toBeVisible();
 };
 
+// Riga dell'amico, non dello scambio "Da Marco": amici e scambi arrivano da due richieste separate e, se gli scambi
+// rispondono prima, l'unica riga con "Marco" a schermo è quella dello scambio (si apriva il foglio, non il profilo).
+const openMarco = async (page: Page) => {
+  await go("#/friends", ".list-row")(page);
+  await page.locator(".list-row:has(.avatar)", { hasText: "Marco" }).click();
+  await expect(page.locator(".friend-title")).toContainText("Marco");
+};
+
 const SHOTS: Shot[] = [
   { name: "collezione", open: go("#/collection", ".grid .tile") },
   { name: "collezione-carte", open: async (page) => {
@@ -49,13 +57,11 @@ const SHOTS: Shot[] = [
     await expect(page.locator(".modal-card")).toBeVisible();
   } },
   { name: "amico", open: async (page) => {
-    await go("#/friends", ".list-row")(page);
-    await page.locator(".list-row", { hasText: "Marco" }).last().click();
+    await openMarco(page);
     await expect(page.locator("h2.section").first()).toBeVisible();
   } },
   { name: "amico-carte", open: async (page) => {
-    await go("#/friends", ".list-row")(page);
-    await page.locator(".list-row", { hasText: "Marco" }).last().click();
+    await openMarco(page);
     await page.getByRole("button", { name: /Le mie carte|Carte/ }).first().click();
     await expect(page.locator(".tile").first()).toBeVisible();
   } },
