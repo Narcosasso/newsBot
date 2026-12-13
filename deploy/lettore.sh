@@ -51,7 +51,7 @@ gc iam service-accounts add-iam-policy-binding "$READER" --role roles/iam.worklo
 echo "Account in sola lettura usabile da GitHub solo con il subject ${OPS_SUBJECT}."
 
 if [ "${SENZA_CHIAVI:-0}" = 1 ]; then
-  KEYS="$(gc iam service-accounts keys list --iam-account "$READER" --managed-by user --format 'value(name)')"
+  KEYS="$(gc iam service-accounts keys list --iam-account "$READER" --managed-by user --format 'value(name.basename())')"
   for k in $KEYS; do
     gc iam service-accounts keys delete "$k" --iam-account "$READER" --quiet
   done

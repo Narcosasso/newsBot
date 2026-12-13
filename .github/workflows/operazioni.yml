@@ -187,12 +187,13 @@ jobs:
               print("Nessun problema in produzione nelle ultime 24 ore.")
               sys.exit(0)
           title = "Operazioni: " + v["titolo"].strip()[:120]
-          body = (v["corpo"].strip() + f"\n\nGravità: {v['gravita']}. Controllo del {os.environ['RUN_URL']}"
-                  "\n\n---\n_Issue aperta dal ruolo Operazioni dell'ufficio automatico._")
+          # Filtro sul solo testo del modello; il link del run si aggiunge dopo.
           with open("issue.md", "w", encoding="utf-8") as f:
-              f.write(title + "\n\n" + body)
+              f.write(title + "\n\n" + v["corpo"])
           if subprocess.run(["python3", ".github/ufficio/ufficio.py", "filtro", "issue.md"]).returncode:
               sys.exit(1)
+          body = (v["corpo"].strip() + f"\n\nGravità: {v['gravita']}. Controllo: {os.environ['RUN_URL']}"
+                  "\n\n---\n_Issue aperta dal ruolo Operazioni dell'ufficio automatico._")
           with open("issue.md", "w", encoding="utf-8") as f:
               f.write(body)
           repo = os.environ["GITHUB_REPOSITORY"]

@@ -97,19 +97,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Regole sempre da main (copiate prima di passare al branch della PR, che potrebbe averle cambiate), nessuna
+      # Regole e script sempre da main (copiati prima di passare al branch della PR, che potrebbe averli cambiati), nessuna
       # configurazione di Claude dal checkout, materiale del lavoro fuori dai commit.
       - name: Prepara il lavoro
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OWNER: ${{ github.repository_owner }}
         run: |
-          cp .github/ufficio/regole.md "$RUNNER_TEMP/regole.md"
+          cp .github/ufficio/regole.md .github/ufficio/ufficio.py "$RUNNER_TEMP/"
           if [ -n "$PR" ]; then git checkout -q -B "$BRANCH" "origin/$BRANCH"; fi
           rm -rf .claude .claude-pr .mcp.json
           find . -path ./.git -prune -o \( -name 'CLAUDE.md' -o -name 'CLAUDE.local.md' \) -print0 | xargs -0 -r rm -f
           mkdir -p .ufficio && echo ".ufficio/" >> .git/info/exclude
-          python3 .github/ufficio/ufficio.py materiale .ufficio/lavoro.md
+          python3 "$RUNNER_TEMP/ufficio.py" materiale .ufficio/lavoro.md   # versione di main, non del branch
           wc -c .ufficio/lavoro.md
 
       # Dipendenze installate prima che esista il token dell'app (come in tests.yml).

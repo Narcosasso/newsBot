@@ -981,8 +981,10 @@ falliscono e si riprende il giorno dopo (o a mano).
 - le dipendenze si installano prima che esista il token dell'app.
 
 **L'elenco degli strumenti non è una sandbox.** `pytest` e la build eseguono il codice che lo Sviluppatore scrive,
-in un job con `id-token: write` sul ref `main` e con il token dell'app in `GH_TOKEN`: quel codice potrebbe chiedere
-un token OIDC a GitHub, usare il token dell'app o uscire in rete. I limiti veri sono fuori dal modello:
+in un job con `id-token: write` sul ref `main`, con il token dell'app in `GH_TOKEN` e con `CLAUDE_CODE_OAUTH_TOKEN`
+nell'ambiente del processo: quel codice potrebbe chiedere un token OIDC a GitHub, usare il token dell'app, leggere il
+token dell'abbonamento o uscire in rete. Se sospetti un abuso: disattiva il workflow, revoca il token dalle
+impostazioni dell'account Claude e creane uno nuovo (`claude setup-token`). I limiti veri sono fuori dal modello:
 - Google: gli account sono legati solo agli ambienti `production` (deploy) e `operazioni` (lettura). Da questo job
   non si ottiene nulla. **Requisito**: secondo tempo di `deploy/github-wif.sh` fatto (`SOLO_PRODUCTION=1`, che toglie
   la regola «qualunque job di main») e `deploy/lettore.sh` legato solo a `operazioni`;
@@ -1066,7 +1068,8 @@ Workload Identity Federation ai soli job dell'ambiente GitHub `operazioni` (subj
 1. `PROJECT_ID=cardbot-514522 GITHUB_REPO=Narcosasso/newsBot ./deploy/lettore.sh`, poi la variabile `GCP_READER_SA`
    che lo script stampa;
 2. dopo il primo run riuscito di *Operazioni* (il passo «Identità del token GitHub» stampa il subject vero, da
-   confrontare), rilancia con `SENZA_CHIAVI=1` per cancellare le chiavi JSON dell'account e togli
+   confrontare carattere per carattere), rilancia con `SENZA_CHIAVI=1` per cancellare le chiavi JSON dell'account
+   (irreversibile: solo dopo un run di Operazioni riuscito) e togli
    `GCP_READER_KEY_B64` dall'ambiente cloud di Claude. Da lì in poi le sessioni di Claude leggono la produzione
    solo attraverso le issue di Operazioni.
 
@@ -1114,7 +1117,7 @@ shred -u lettore.json lettore.b64
 poi la variabile `GCP_READER_KEY_B64` nell'ambiente cloud.
 
 ```bash
-for k in $(gcloud iam service-accounts keys list --iam-account "$SA" --managed-by user --format 'value(name)'); do
+for k in $(gcloud iam service-accounts keys list --iam-account "$SA" --managed-by user --format 'value(name.basename())'); do
   gcloud iam service-accounts keys delete "$k" --iam-account "$SA" --quiet
 done
 gcloud iam service-accounts delete "$SA"

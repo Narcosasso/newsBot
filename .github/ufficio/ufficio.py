@@ -71,7 +71,11 @@ def testo_sospetto(text: str) -> list[str]:
         motivi.append("sembra contenere una credenziale")
     if EMAIL_RE.search(text):
         motivi.append("contiene un indirizzo email")
-    if PHONE_RE.search(text):
+    # Prima di cercare numeri di telefono si tolgono URL (es. il link del run, con il suo ID lungo), date e orari.
+    senza = re.sub(r"https?://\S+", " ", text)
+    senza = re.sub(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?)?", " ", senza)
+    senza = re.sub(r"\b\d{1,2}:\d{2}(?::\d{2})?\b", " ", senza)
+    if PHONE_RE.search(senza):
         motivi.append("contiene un numero di telefono")
     return motivi
 

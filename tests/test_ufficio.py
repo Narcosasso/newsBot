@@ -90,6 +90,13 @@ def test_filtro_blocca_credenziali_e_dati_personali():
     assert uff.testo_sospetto("postgresql://u:p@host/db")
 
 
+def test_filtro_lascia_passare_url_del_run_date_e_orari():
+    testo = ("Il job è fallito il 2026-12-01 alle 03:00 e il 2026-12-02T03:00:12Z (3 volte, 04:15:00).\n"
+             "Controllo del https://github.com/o/r/actions/runs/49130205496\n")
+    assert uff.testo_sospetto(testo) == []
+    assert uff.testo_sospetto(testo + "utente 3331234567")
+
+
 # --- merge automatico ----------------------------------------------------------------------------------------------
 
 def _pr(**kw):
