@@ -1,0 +1,77 @@
+name: Merge automatico
+
+# Appena il Revisore approva una PR, attiva l'auto-merge (squash): GitHub la unisce quando pytest, smoke e
+# revisione sono verdi (e, se tocca .github/ o deploy/, dopo l'approvazione del proprietario, CODEOWNERS).
+# Vale per le PR del proprietario e dello Sviluppatore (claude[bot]) da branch di questo repository; per quelle
+# approvate prima di questo workflow: Actions > Merge automatico > Run workflow (vuoto = tutte le aperte).
+#
+# Identità: l'auto-merge deve attivarlo claude[bot] (app Claude), non GITHUB_TOKEN: un merge attribuito a
+# GITHUB_TOKEN non farebbe partire Deploy. Il token dell'app lo ottiene claude-code-action con OIDC e lo revoca alla
+# fine del suo passo, quindi il comando gira dentro l'azione, con un solo comando consentito. Quali PR, lo decide
+# prima un passo fisso (GITHUB_TOKEN in sola lettura); dopo, un altro passo fisso verifica che l'auto-merge risulti
+# attivato da claude[bot]. Gira sempre dalla versione di main (workflow_run), mai da quella di una PR.
+on:
+  workflow_run:
+    workflows: [Revisione]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Numero della PR (vuoto = tutte le PR aperte approvate dal Revisore)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ufficio-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write   # token dell'app Claude (claude[bot])
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5   # v4.3.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/ufficio
+
+      - name: PR approvate dal Revisore
+        id: scelta
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          rm -rf .claude .claude-pr .mcp.json CLAUDE.md CLAUDE.local.md
+          python3 .github/ufficio/ufficio.py da-unire
+
+      - if: steps.scelta.outputs.prs != ''
+        # v1.0.285 (20 novembre 2026), come il revisore. Per aggiornare: README, «Revisione automatica».
+        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: "false"
+          display_report: "false"
+          allowed_bots: "claude"   # revisioni delle PR aperte dallo Sviluppatore
+          prompt: |
+            Per ciascuno di questi numeri di PR: ${{ steps.scelta.outputs.prs }}
+            esegui esattamente `gh pr merge <numero> --auto --squash` e nient'altro. Se un comando fallisce,
+            riporta il messaggio di errore e passa al successivo. Non fare altro.
+          claude_args: >-
+            --model claude-sonnet-5-5 --effort low --max-turns 6 --setting-sources user
+            --allowedTools "Bash(gh pr merge:*)"
+            --disallowedTools "Read,Glob,Grep,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task"
+
+      - name: Verifica (auto-merge attivato da claude[bot])
+        if: steps.scelta.outputs.prs != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRS: ${{ steps.scelta.outputs.prs }}
+        run: python3 .github/ufficio/ufficio.py verifica-merge

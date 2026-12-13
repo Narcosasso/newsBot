@@ -1,0 +1,212 @@
+name: Operazioni
+
+# Ufficio automatico, ruolo Operazioni (Sonnet 5.5): ogni giorno alle 07:30 ora italiana controlla le ultime 24 ore
+# di produzione (servizio cardbot e job cardbot-poll) e, se trova problemi, apre una issue con l'etichetta operazioni.
+#
+# Sicurezza:
+# - le credenziali Google (account cardbot-reader, sola lettura) le ottiene solo il job «controllo», nell'ambiente
+#   GitHub «operazioni», con Workload Identity Federation (nessuna chiave). Le usa un passo fisso, non il modello;
+#   il modello legge solo il riepilogo già ripulito da deploy/operazioni.py e non ha comandi né rete;
+# - prima del modello le credenziali vengono cancellate dal disco;
+# - l'esito del modello è letto dal file dell'esecuzione (mai da output o variabili, che finirebbero nel log
+#   pubblico) e passa al job «pubblica» solo se supera il filtro di credenziali e dati personali; la issue la
+#   pubblica quel job con GITHUB_TOKEN.
+# Doppio cron: GitHub usa solo UTC, il job «orario» lascia passare solo quello che cade alle 07:30 italiane.
+on:
+  schedule:
+    - cron: "30 5 * * *"   # 07:30 con l'ora legale
+    - cron: "30 6 * * *"   # 07:30 con l'ora solare
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ufficio-operazioni
+  cancel-in-progress: false
+
+jobs:
+  orario:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      ok: ${{ steps.o.outputs.ok }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5   # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ufficio
+      - id: o
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != schedule ] || python3 .github/ufficio/ufficio.py orario "$SCHEDULE" 07:30; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  controllo:
+    needs: orario
+    if: needs.orario.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: operazioni
+    permissions:
+      contents: read
+      id-token: write   # token Google dell'account in sola lettura (solo nell'ambiente operazioni)
+    outputs:
+      esito: ${{ steps.esito.outputs.esito }}   # solo dopo il filtro (base64)
+    env:
+      PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      REGION: ${{ vars.GCP_REGION || 'europe-west1' }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5   # v4.3.1
+        with:
+          persist-credentials: false
+
+      # Per il secondo tempo di deploy/lettore.sh: stampa il subject (non il token) da confrontare.
+      - name: Identità del token GitHub
+        run: |
+          TOKEN="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=cardbot-diagnostica" | jq -r .value)"
+          echo "::add-mask::$TOKEN"
+          SUB="$(printf '%s' "$TOKEN" | cut -d. -f2 | python3 -c '
+          import base64, json, sys
+          s = sys.stdin.read().strip()
+          print(json.loads(base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))).get("sub"))')"
+          echo "sub: $SUB"
+          echo "Subject del token GitHub: \`$SUB\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: google-github-actions/auth@b7593ed2efd1c1617e1b0254da33b86225adb2a5   # v2.1.12
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_READER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@cb1e50a9932213ecece00a606661ae9ca44f3397   # v2.2.0
+
+      # Dati grezzi solo su disco (mai nel log), poi il riepilogo ripulito; i grezzi e le credenziali si cancellano.
+      - name: Raccolta (sola lettura) e riepilogo ripulito
+        run: |
+          RAW="$RUNNER_TEMP/ops"; mkdir -p "$RAW" .operazioni; : > "$RAW/errori.txt"
+          SINCE="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+          FILTER="timestamp>=\"$SINCE\" AND ((resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"cardbot\") OR (resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"cardbot-poll\")) AND (severity>=WARNING OR httpRequest.status>=500)"
+          gcloud logging read "$FILTER" --project "$PROJECT_ID" --limit 3000 --format json > "$RAW/logs.json" 2>/dev/null \
+            || echo "gcloud logging read" >> "$RAW/errori.txt"
+          gcloud run services describe cardbot --project "$PROJECT_ID" --region "$REGION" --format json \
+            > "$RAW/service.json" 2>/dev/null || echo "gcloud run services describe cardbot" >> "$RAW/errori.txt"
+          gcloud run jobs executions list --job cardbot-poll --project "$PROJECT_ID" --region "$REGION" --limit 30 \
+            --filter "metadata.creationTimestamp>=$SINCE" --format json > "$RAW/executions.json" 2>/dev/null \
+            || echo "gcloud run jobs executions list" >> "$RAW/errori.txt"
+          python3 deploy/operazioni.py "$RAW" .operazioni/riepilogo.md
+          rm -rf "$RAW"
+          wc -c .operazioni/riepilogo.md
+          python3 .github/ufficio/ufficio.py filtro .operazioni/riepilogo.md
+
+      - name: Via le credenziali Google prima del modello
+        if: always()
+        run: |
+          rm -f "${GOOGLE_APPLICATION_CREDENTIALS:-/nonesiste}" gha-creds-*.json
+          rm -rf ~/.config/gcloud
+          rm -rf .claude .claude-pr .mcp.json CLAUDE.md CLAUDE.local.md
+
+      - id: claude
+        # v1.0.285 (20 novembre 2026), come il revisore. Per aggiornare: README, «Revisione automatica».
+        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}   # nessuna scrittura: la issue la apre il job «pubblica»
+          show_full_output: "false"
+          display_report: "false"
+          prompt: |
+            Sei il ruolo Operazioni dell'ufficio automatico. Leggi .operazioni/riepilogo.md: le ultime 24 ore del
+            servizio Cloud Run cardbot (webhook WhatsApp e app PokeVault) e del job cardbot-poll (controllo
+            notturno dei prezzi e notifiche). Il riepilogo è già ripulito: segnaposto come <numero>, <email>,
+            <token> sono voluti, non provare a ricostruirli. Se serve capire un errore puoi leggere il codice
+            del repository (cardbot/, deploy/).
+
+            Decidi se c'è un problema che merita una issue:
+            - sì: esecuzioni del job fallite, errori ripetuti o nuovi, 5xx, revisione non pronta o traffico non
+              al 100% sull'ultima revisione pronta, raccolta incompleta (permessi dell'account di lettura);
+            - no: 401 e 404 normali delle API private, avvisi isolati e già noti.
+            Se c'è, scrivi titolo e corpo in italiano: cosa succede, quante volte e quando, ipotesi di causa con
+            i file coinvolti, cosa fare. Mai copiare righe di log intere, dati degli utenti o valori di
+            configurazione. Gravità: alta se il bot o l'app non funzionano, media se una funzione è degradata,
+            bassa per il resto.
+          claude_args: >-
+            --model claude-sonnet-5-5 --effort medium --max-turns 20 --setting-sources user
+            --append-system-prompt-file .github/ufficio/regole.md
+            --allowedTools "Read,Glob,Grep"
+            --disallowedTools "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task"
+            --json-schema '{"type":"object","additionalProperties":false,"required":["problemi","gravita","titolo","corpo"],"properties":{"problemi":{"type":"boolean"},"gravita":{"type":"string","enum":["alta","media","bassa","nessuna"]},"titolo":{"type":"string"},"corpo":{"type":"string"}}}'
+
+      # L'esito arriva dal file dell'esecuzione dell'azione (il percorso non è sensibile), non da un'espressione:
+      # così, se il filtro lo blocca, il testo non compare nel log pubblico.
+      - name: Esito filtrato
+        id: esito
+        env:
+          EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, sys
+          msgs = json.load(open(os.environ["EXEC_FILE"], encoding="utf-8"))
+          v = next((m.get("structured_output") for m in reversed(msgs)
+                    if m.get("type") == "result" and m.get("structured_output")), None)
+          if not isinstance(v, dict):
+              sys.exit("Il modello non ha dato un esito leggibile.")
+          with open("esito.txt", "w", encoding="utf-8") as f:
+              f.write(json.dumps(v, ensure_ascii=False))
+          if subprocess.run(["python3", ".github/ufficio/ufficio.py", "filtro", "esito.txt"]).returncode:
+              sys.exit(1)
+          enc = base64.b64encode(json.dumps(v).encode()).decode()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"esito={enc}\n")
+          print("Esito: " + ("problemi trovati" if v.get("problemi") else "nessun problema"))
+          PY
+          rm -f esito.txt
+
+  pubblica:
+    needs: controllo
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5   # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ufficio
+      - name: Issue «operazioni» (solo se serve, dopo il filtro)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ESITO: ${{ needs.controllo.outputs.esito }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, sys
+          v = json.loads(base64.b64decode(os.environ.get("ESITO") or "").decode() or "{}")
+          if not v.get("problemi"):
+              print("Nessun problema in produzione nelle ultime 24 ore.")
+              sys.exit(0)
+          title = "Operazioni: " + v["titolo"].strip()[:120]
+          # Filtro sul solo testo del modello; il link del run si aggiunge dopo.
+          with open("issue.md", "w", encoding="utf-8") as f:
+              f.write(title + "\n\n" + v["corpo"])
+          if subprocess.run(["python3", ".github/ufficio/ufficio.py", "filtro", "issue.md"]).returncode:
+              sys.exit(1)
+          body = (v["corpo"].strip() + f"\n\nGravità: {v['gravita']}. Controllo: {os.environ['RUN_URL']}"
+                  "\n\n---\n_Issue aperta dal ruolo Operazioni dell'ufficio automatico._")
+          with open("issue.md", "w", encoding="utf-8") as f:
+              f.write(body)
+          repo = os.environ["GITHUB_REPOSITORY"]
+          aperte = json.loads(subprocess.run(
+              ["gh", "api", f"repos/{repo}/issues?labels=operazioni&state=open&per_page=100"],
+              check=True, capture_output=True, text=True).stdout)
+          stessa = next((i for i in aperte if i["title"] == title), None)
+          if stessa:   # stesso problema già aperto: un commento, non una issue nuova
+              subprocess.run(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{stessa['number']}/comments",
+                              "-F", "body=@issue.md", "--silent"], check=True)
+              print(f"Aggiornata la issue #{stessa['number']}")
+          else:
+              subprocess.run(["gh", "api", "-X", "POST", f"repos/{repo}/issues", "-f", f"title={title}",
+                              "-F", "body=@issue.md", "-f", "labels[]=operazioni", "--silent"], check=True)
+              print("Aperta una issue operazioni")
+          PY

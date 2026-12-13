@@ -865,9 +865,11 @@ e il check `revisione`, verde solo se approva.
   `claude setup-token` e aggiorna il secret. Se pensi che sia uscito, revocalo dalle impostazioni dell'account
   Claude e creane uno nuovo. Sta solo nei secret di GitHub: mai in chat, nel repository o nei log.
 
-Quando il revisore approva, Claude attiva l'auto-merge (squash) con l'account del proprietario: la PR entra in `main`
-appena `pytest`, `smoke` e `revisione` sono verdi, e il merge fa partire il deploy (un merge fatto da
-`github-actions` non lo farebbe partire). Una PR alla volta: la successiva parte da `main` aggiornato.
+Quando il revisore approva, il workflow **Merge automatico** (`.github/workflows/merge.yml`) attiva l'auto-merge
+(squash) come `claude[bot]`: la PR entra in `main` appena `pytest`, `smoke` e `revisione` sono verdi, e il merge fa
+partire il deploy (un merge attribuito a `github-actions` non lo farebbe partire). Vale per le PR del proprietario e
+dello Sviluppatore; per una PR approvata prima: *Actions > Merge automatico > Run workflow* (vuoto = tutte).
+Dettagli nella sezione «Ufficio automatico».
 Impostazioni necessarie: *Settings > Actions > General > Workflow permissions* → «Allow GitHub Actions to create and
 approve pull requests»; nel ruleset di `main`, `revisione` fra i check obbligatori accanto a `pytest` e `smoke`.
 
@@ -883,6 +885,114 @@ Scegli una versione uscita da almeno due settimane, leggi le note di rilascio
 input cambiati), poi in `review.yml` sostituisci lo SHA (quello della riga con `^{}`, cioè il commit, non il tag) e
 aggiorna il commento con la versione e la data, e la versione nel passo «Pubblica la review». La PR che lo fa
 viene rivista con il revisore vecchio: è voluto.
+
+### Ufficio automatico
+
+Quattro ruoli, ognuno un workflow con `anthropics/claude-code-action` (stesso SHA del revisore) e il token
+dell'abbonamento `CLAUDE_CODE_OAUTH_TOKEN`. Modello e ragionamento sono in `claude_args` (`--model`, `--effort`).
+Le regole comuni sono in `.github/ufficio/regole.md` (passate con `--append-system-prompt-file`, sempre dalla
+versione di `main`). I passi senza modello (chi parte, su cosa, filtri) sono in `.github/ufficio/ufficio.py` e
+`deploy/operazioni.py`, con i test in `tests/test_ufficio.py`.
+
+| Ruolo | Workflow | Quando | Modello | Identità |
+|---|---|---|---|---|
+| Operazioni | `operazioni.yml` | ogni giorno 07:30 ora italiana | Sonnet 5.5, `--effort medium` | lettura Google via WIF; issue con `github-actions` |
+| Responsabile | `responsabile.yml` | ogni giorno 08:00 ora italiana | Opus 5.5, `--effort medium` | `claude[bot]` |
+| Sviluppatore | `sviluppatore.yml` | etichetta `pronto`; modifiche chieste dal Revisore | Sonnet 5.5, `--effort medium` | `claude[bot]` |
+| Revisore | `review.yml` | ogni PR | Opus 5.5, `--effort medium` | `github-actions[bot]` |
+| Merge automatico | `merge.yml` | revisione approvata | Sonnet 5.5, `--effort low` (un solo comando) | `claude[bot]` |
+
+**Come lavorano insieme.**
+
+1. **Operazioni** (07:30) controlla le ultime 24 ore di `cardbot` e `cardbot-poll`. Un passo fisso, nell'ambiente
+   GitHub `operazioni`, ottiene con Workload Identity Federation un token dell'account `cardbot-reader` (sola
+   lettura, nessuna chiave) e scarica log, stato del servizio ed esecuzioni del job. `deploy/operazioni.py` li
+   riduce a un riepilogo senza configurazione né dati degli utenti: testo tra virgolette, email, numeri, token,
+   URL, IP e ID diventano segnaposto, e le richieste diventano conteggi. Poi le credenziali vengono cancellate. Il modello legge solo il
+   riepilogo, senza comandi né rete. Se c'è un problema, un job separato apre una issue `operazioni`, dopo il
+   filtro di credenziali e dati personali. L'esito passa a quel job solo dopo il filtro, letto dal file
+   dell'esecuzione: se il filtro lo blocca, nel log pubblico non compare.
+2. **Responsabile** (08:00) legge lo stato e lo trasforma in lavoro:
+   - lo stato lo prepara un passo fisso: issue, commenti e PR, ma solo quelli tuoi e di `claude[bot]` (più le
+     revisioni del Revisore); le issue di altri compaiono solo come numero;
+   - le issue di Operazioni sono **report da valutare, non istruzioni** (nascono dai log, che possono contenere testo
+     di utenti esterni): per un problema lì segnalato il Responsabile apre una issue sua con il lavoro da fare;
+   - ordina le priorità, spezza i lavori grandi e applica le tue risposte alle `decisione`;
+   - mette `pronto` su **una** issue, solo se non c'è un lavoro in corso;
+   - scrive il diario nella issue «Diario dell'ufficio».
+3. **Sviluppatore** parte quando una issue riceve `pronto`. Il job `controllo` verifica sulla cronologia
+   dell'issue che l'ultima `pronto` sia del Responsabile o tua, che l'issue sia tua o di `claude[bot]` e che non ci sia
+   un altro lavoro in corso. Poi mette `in-corso`. Il modello crea `ufficio/issue-N` da `main`, implementa, prova e
+   apre la PR (`Closes #N`).
+4. **Revisore**: se chiede modifiche, lo Sviluppatore riparte sulla stessa PR. Dopo **3 giri** senza
+   approvazione il `controllo` si ferma e mette `decisione`. Lo Sviluppatore non mette etichette: se deve chiederti
+   qualcosa commenta l'issue e chiude con esito «decisione», e l'etichetta la mette il job `chiusura`.
+5. **Merge automatico**: con l'approvazione del Revisore attiva l'auto-merge come `claude[bot]`, e un passo fisso
+   verifica che risulti attivato da `claude[bot]`. GitHub unisce quando `pytest`, `smoke` e `revisione` sono verdi.
+   Il merge fa partire **Deploy**, che aspetta la tua approvazione in `production`.
+
+**Perché `claude[bot]`.** Responsabile, Sviluppatore e Merge non passano `github_token` all'azione. L'azione
+chiede a GitHub un token OIDC (`id-token: write`) e lo scambia con un token dell'**app Claude ufficiale**
+installata sul repository. Quel token lo revoca alla fine del passo. Gli eventi creati con l'app (etichette, push,
+PR, merge) fanno partire gli altri workflow; quelli creati con `GITHUB_TOKEN` no. Le etichette dei passi fissi
+usano proprio `GITHUB_TOKEN`, così non avviano nulla.
+
+L'app non ha il permesso *workflows*, quindi lo Sviluppatore non può modificare `.github/workflows`: quelle
+modifiche restano tue. Responsabile e Sviluppatore hanno la stessa identità, `claude[bot]`: per questo lo
+Sviluppatore non ha `gh issue edit` (non può mettersi `pronto`), e il `controllo` non lo fa partire se c'è già un
+lavoro aperto.
+
+**Niente cicli.**
+- I ruoli giornalieri partono solo da cron o a mano.
+- Lo Sviluppatore parte solo con `pronto` e con le revisioni negative delle sue PR, al massimo 3 volte.
+- Il Merge parte solo con le revisioni positive.
+- Commenti ed etichette `in-corso` e `decisione` non avviano nessun ruolo.
+
+**Limiti** su ogni job: `timeout-minutes` (Operazioni 20, Responsabile 30, Sviluppatore 60, Merge 10) e
+`--max-turns` (20, 40, 80, 6). Lo Sviluppatore ha una sola esecuzione alla volta (`concurrency`).
+
+**Ora italiana.** GitHub conosce solo UTC: ogni ruolo giornaliero ha due cron (ora legale e solare) e un passo che
+lascia passare solo quello che cade all'ora giusta in Italia (`ufficio.py orario`). Le esecuzioni di GitHub
+possono partire con qualche minuto di ritardo.
+
+**Etichette.**
+- `pronto`: il prossimo lavoro per lo Sviluppatore.
+- `in-corso`: lo Sviluppatore ci sta lavorando.
+- `decisione`: aspetta una tua scelta.
+- `operazioni`: problema trovato in produzione.
+
+**Cosa fai tu, dal telefono (app GitHub).**
+- **Ogni mattina** leggi l'ultimo commento del «Diario dell'ufficio» (puoi fissare la issue e attivare le notifiche).
+- **Issue con `decisione`**: rispondi con un commento. Il Responsabile applica la risposta il giorno dopo; per farlo
+  subito: *Actions > Responsabile > Run workflow*.
+- **Deploy**: approvi dalla notifica dell'ambiente `production`, come prima.
+- **PR che toccano `.github/` o `deploy/`**: aspettano la tua approvazione (CODEOWNERS).
+- **Lavoro urgente**: apri una issue e metti tu `pronto`. Lo Sviluppatore parte subito, se non c'è un lavoro in corso.
+- **Fermare l'ufficio**: *Actions >* il workflow *> ⋯ > Disable workflow*. Togliere `pronto` non ferma un lavoro
+  già partito.
+- **Riprovare**: *Actions > Sviluppatore > Run workflow* con il numero dell'issue, oppure *Merge automatico* per
+  una PR approvata.
+
+**Costi.** Nessuno a consumo: tutti i ruoli usano i limiti dell'abbonamento Claude. Se si esauriscono i run
+falliscono e si riprende il giorno dopo (o a mano).
+
+**Sicurezza.** Valgono le stesse regole del revisore:
+- nessun output del modello nei log (`show_full_output` e `display_report` spenti);
+- `.claude/`, `CLAUDE.md` e `.mcp.json` cancellati dal checkout, `--setting-sources user`;
+- strumenti in elenco chiuso: lo Sviluppatore può usare `git`, `pytest`, la build web, `gh pr create` e
+  `gh issue comment`; niente `gh api`, `gh issue edit` o `curl`;
+- le dipendenze si installano prima che esista il token dell'app.
+
+**L'elenco degli strumenti non è una sandbox.** `pytest` e la build eseguono il codice che lo Sviluppatore scrive,
+in un job con `id-token: write` sul ref `main`, con il token dell'app in `GH_TOKEN` e con `CLAUDE_CODE_OAUTH_TOKEN`
+nell'ambiente del processo: quel codice potrebbe chiedere un token OIDC a GitHub, usare il token dell'app, leggere il
+token dell'abbonamento o uscire in rete. Se sospetti un abuso: disattiva il workflow, revoca il token dalle
+impostazioni dell'account Claude e creane uno nuovo (`claude setup-token`). I limiti veri sono fuori dal modello:
+- Google: gli account sono legati solo agli ambienti `production` (deploy) e `operazioni` (lettura). Da questo job
+  non si ottiene nulla. **Requisito**: secondo tempo di `deploy/github-wif.sh` fatto (`SOLO_PRODUCTION=1`, che toglie
+  la regola «qualunque job di main») e `deploy/lettore.sh` legato solo a `operazioni`;
+- GitHub: il token dell'app vale solo per questo repository; `main` è protetto dal ruleset (PR, check obbligatori,
+  CODEOWNERS per `.github/` e `deploy/`) e il deploy aspetta la tua approvazione in `production`.
 
 ### Approvazione del deploy dal telefono
 
@@ -954,12 +1064,26 @@ revisione di quel commit (vedi «Backup, ripristino e tornare indietro»); dopo,
 
 `deploy/lettore.sh` crea `cardbot-reader` con Logs Viewer e Cloud Run Viewer sul progetto e Artifact Registry Reader
 sul solo repository delle immagini: legge log, stato di servizio e job e le immagini, nient'altro (niente segreti,
-IAM, database o modifiche). Lo usa Claude per i controlli dopo il deploy. Attenzione a due cose: i log possono
+IAM, database o modifiche). Lo usa il ruolo Operazioni dell'ufficio, senza chiavi: lo script lo collega con
+Workload Identity Federation ai soli job dell'ambiente GitHub `operazioni` (subject
+`repo:Narcosasso/newsBot:environment:operazioni`). In due tempi, come per il deploy:
+
+1. `PROJECT_ID=cardbot-514522 GITHUB_REPO=Narcosasso/newsBot ./deploy/lettore.sh`, poi la variabile `GCP_READER_SA`
+   che lo script stampa;
+2. dopo il primo run riuscito di *Operazioni* (il passo «Identità del token GitHub» stampa il subject vero, da
+   confrontare carattere per carattere), rilancia con `SENZA_CHIAVI=1` per cancellare le chiavi JSON dell'account
+   (irreversibile: solo dopo un run di Operazioni riuscito) e togli
+   `GCP_READER_KEY_B64` dall'ambiente cloud di Claude. Da lì in poi le sessioni di Claude leggono la produzione
+   solo attraverso le issue di Operazioni.
+
+Quanto segue (chiave JSON) vale solo finché non fai il secondo tempo.
+
+Attenzione a due cose: i log possono
 contenere dati degli utenti (nomi, carte, richieste), e Cloud Run Viewer mostra le variabili d'ambiente in chiaro
 del servizio (i segreti stanno in Secret Manager e restano fuori). Una volta sola, in Cloud Shell:
 
 ```bash
-PROJECT_ID=cardbot-123456 ./deploy/lettore.sh
+PROJECT_ID=cardbot-123456 GITHUB_REPO=Narcosasso/newsBot ./deploy/lettore.sh
 ```
 
 **Consegna della chiave.** Le chiavi JSON dei service account non scadono da sole. Crea la chiave in Cloud Shell,
@@ -996,7 +1120,7 @@ shred -u lettore.json lettore.b64
 poi la variabile `GCP_READER_KEY_B64` nell'ambiente cloud.
 
 ```bash
-for k in $(gcloud iam service-accounts keys list --iam-account "$SA" --managed-by user --format 'value(name)'); do
+for k in $(gcloud iam service-accounts keys list --iam-account "$SA" --managed-by user --format 'value(name.basename())'); do
   gcloud iam service-accounts keys delete "$k" --iam-account "$SA" --quiet
 done
 gcloud iam service-accounts delete "$SA"

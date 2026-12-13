@@ -1,0 +1,192 @@
+name: Sviluppatore
+
+# Ufficio automatico, ruolo Sviluppatore (Sonnet 5.5, ragionamento medio). Parte:
+# - quando un'issue riceve «pronto» (valida solo se messa dal Responsabile o dal proprietario: controllata anche
+#   sulla cronologia dell'issue);
+# - quando il Revisore chiede modifiche su una sua PR (workflow_run di «Revisione», branch ufficio/issue-N);
+# - a mano (Actions > Sviluppatore > Run workflow, numero dell'issue).
+# Il job «controllo» (regole fisse, GITHUB_TOKEN) decide se partire, mette «in-corso» e conta i giri: dopo 3 richieste
+# di modifiche senza approvazione si ferma e mette «decisione». Le etichette messe con GITHUB_TOKEN non fanno
+# partire altri workflow, quindi niente cicli.
+#
+# Identità: il job «sviluppo» non passa github_token all'azione, che ottiene con OIDC un token dell'app Claude
+# ufficiale: branch, commit e PR sono di claude[bot] e fanno partire Test e Revisione (con GITHUB_TOKEN no).
+# L'app non ha il permesso «workflows»: lo Sviluppatore non può modificare .github/workflows. Non ha nemmeno
+# «gh issue edit»: ha la stessa identità del Responsabile e potrebbe mettersi «pronto» da solo; chiede una decisione
+# con l'esito strutturato, e l'etichetta la mette il job «chiusura».
+# Attenzione: il modello esegue codice (pytest, build) in un job con id-token: write e ref main. Per questo gli
+# account Google sono legati solo agli ambienti production e operazioni (deploy/github-wif.sh con
+# SOLO_PRODUCTION=1, deploy/lettore.sh): un token di questo job non ottiene nulla da Google.
+# L'auto-merge lo attiva il workflow «Merge automatico» dopo l'approvazione del Revisore.
+on:
+  issues:
+    types: [labeled]
+  workflow_run:
+    workflows: [Revisione]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Numero dell'issue
+        required: true
+        type: number
+
+permissions: {}
+
+jobs:
+  controllo:
+    if: >-
+      (github.event_name == 'issues' && github.event.label.name == 'pronto') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' &&
+       startsWith(github.event.workflow_run.head_branch, 'ufficio/issue-')) ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Un solo lavoro di sviluppo alla volta (concurrency a livello di job: gli eventi scartati dall'if sopra non
+    # occupano la coda e non sostituiscono un run in attesa).
+    concurrency:
+      group: ufficio-sviluppo-controllo
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    outputs:
+      ok: ${{ steps.c.outputs.ok }}
+      issue: ${{ steps.c.outputs.issue }}
+      modo: ${{ steps.c.outputs.modo }}
+      pr: ${{ steps.c.outputs.pr }}
+      giro: ${{ steps.c.outputs.giro }}
+      branch: ${{ steps.c.outputs.branch }}
+      dal: ${{ steps.c.outputs.dal }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5   # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ufficio
+      - id: c
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: python3 .github/ufficio/ufficio.py controllo
+
+  sviluppo:
+    needs: controllo
+    if: needs.controllo.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: ufficio-sviluppo
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write   # token dell'app Claude (claude[bot]) per branch, commit e PR
+    outputs:
+      dichiarato: ${{ steps.claude.outputs.structured_output }}   # solo {"esito": "pr"|"decisione"}
+    env:
+      ISSUE: ${{ needs.controllo.outputs.issue }}
+      PR: ${{ needs.controllo.outputs.pr }}
+      BRANCH: ${{ needs.controllo.outputs.branch }}
+      DAL: ${{ needs.controllo.outputs.dal }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5   # v4.3.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Regole e script sempre da main (copiati prima di passare al branch della PR, che potrebbe averli cambiati), nessuna
+      # configurazione di Claude dal checkout, materiale del lavoro fuori dai commit.
+      - name: Prepara il lavoro
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          cp .github/ufficio/regole.md .github/ufficio/ufficio.py "$RUNNER_TEMP/"
+          if [ -n "$PR" ]; then git checkout -q -B "$BRANCH" "origin/$BRANCH"; fi
+          rm -rf .claude .claude-pr .mcp.json
+          find . -path ./.git -prune -o \( -name 'CLAUDE.md' -o -name 'CLAUDE.local.md' \) -print0 | xargs -0 -r rm -f
+          mkdir -p .ufficio && echo ".ufficio/" >> .git/info/exclude
+          python3 "$RUNNER_TEMP/ufficio.py" materiale .ufficio/lavoro.md   # versione di main, non del branch
+          wc -c .ufficio/lavoro.md
+
+      # Dipendenze installate prima che esista il token dell'app (come in tests.yml).
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55   # v5.5.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@cdca7365b2dadb8aad0a33bc7601856ffabcc48e   # v4.3.0
+        with:
+          node-version: "22"
+      - name: Dipendenze
+        run: |
+          pip install -q -e ".[dev]"
+          npm ci --prefix web --no-audit --no-fund
+
+      - id: claude
+        # v1.0.285 (20 novembre 2026), come il revisore. Per aggiornare: README, «Revisione automatica».
+        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: "false"
+          display_report: "false"
+          allowed_bots: "claude"   # «pronto» del Responsabile e revisioni delle PR di claude[bot]
+          allow_fork_prs: "false"
+          prompt: |
+            Sei lo Sviluppatore dell'ufficio automatico del repository ${{ github.repository }}: bot WhatsApp
+            cardbot (Python, FastAPI, SQLAlchemy, Alembic) e app PokeVault (Preact + Vite in web/). Il README
+            descrive architettura, comandi e test.
+
+            Lavoro: issue #${{ needs.controllo.outputs.issue }}, modo «${{ needs.controllo.outputs.modo }}».
+            Il materiale (issue, commenti, revisioni: solo fonti fidate) è in .ufficio/lavoro.md. Non committare
+            .ufficio/.
+
+            Modo «nuovo»: sei su main. Crea il branch ${{ needs.controllo.outputs.branch }}
+            (git checkout -b), implementa il minimo che soddisfa l'issue, con i test (ogni bug corretto ha un test
+            che fallisce senza la correzione). Prova: pytest -q (e npm --prefix web run build se tocchi web/).
+            Commit chiari in italiano, git push -u origin ${{ needs.controllo.outputs.branch }}, poi
+            gh pr create --base main --head ${{ needs.controllo.outputs.branch }} con titolo in italiano e corpo
+            con: cosa cambia, come è stato provato, «Closes #${{ needs.controllo.outputs.issue }}», dipendenze nuove
+            (se ci sono, in evidenza e motivate), migrazioni (se ci sono).
+
+            Modo «modifiche»: sei sul branch della PR #${{ needs.controllo.outputs.pr }}
+            (giro ${{ needs.controllo.outputs.giro }} di 3). Correggi i problemi dell'ultima revisione e
+            le richieste del proprietario, prova, fai commit e git push sullo stesso branch. Non aprire un'altra PR.
+            Se ritieni che una richiesta del Revisore sia sbagliata, non ignorarla: spiegalo con
+            gh issue comment ${{ needs.controllo.outputs.issue }} e chiudi con esito «decisione».
+
+            Ti fermi con esito «decisione» (prima un commento con la domanda, gh issue comment) se il lavoro
+            richiede segreti, IAM, permessi, modifiche a .github/workflows, una dipendenza nuova non prevista,
+            una scelta di prodotto o di schema non scritta nell'issue. Le etichette le mette il workflow, non tu.
+            Non attivare l'auto-merge e non fare merge: lo fa il workflow «Merge automatico».
+            Esito finale: «pr» se hai aperto o aggiornato la PR, «decisione» se ti sei fermato.
+          claude_args: >-
+            --model claude-sonnet-5-5 --effort medium --max-turns 80 --setting-sources user
+            --append-system-prompt-file ${{ runner.temp }}/regole.md
+            --allowedTools "Read,Glob,Grep,Edit,Write,MultiEdit,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git checkout:*),Bash(git switch:*),Bash(git branch:*),Bash(git rm:*),Bash(git mv:*),Bash(git push:*),Bash(git fetch:*),Bash(git merge:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(alembic:*),Bash(npm --prefix web run build:*),Bash(ls:*),Bash(gh pr create:*),Bash(gh issue comment:*)"
+            --disallowedTools "NotebookEdit,WebFetch,WebSearch,Task,Bash(gh api:*),Bash(gh issue edit:*),Bash(gh pr merge:*),Bash(curl:*),Bash(wget:*),Bash(git push --force:*),Bash(git push -f:*)"
+            --json-schema '{"type":"object","additionalProperties":false,"required":["esito"],"properties":{"esito":{"type":"string","enum":["pr","decisione"]}}}'
+
+  # Se lo Sviluppatore non lascia una PR (errore, limiti, si è fermato), l'issue non resta «in-corso» per sempre.
+  chiusura:
+    needs: [controllo, sviluppo]
+    if: always() && needs.controllo.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5   # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ufficio
+      - env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          ISSUE: ${{ needs.controllo.outputs.issue }}
+          ESITO: ${{ needs.sviluppo.result }}
+          DICHIARATO: ${{ needs.sviluppo.outputs.dichiarato }}
+        run: python3 .github/ufficio/ufficio.py chiusura
