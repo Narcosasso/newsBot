@@ -131,3 +131,25 @@ def test_friends_cannot_use_shared_psa_alerts(make_client):
     r = friend.put("/api/tracking", json={"card_id": "sv03.5-006", "catalog_lang": "en", "variant": "holo",
                                           "langs": ["it"], "psa": True}).json()
     assert r["tracking"]["psa"] is False
+
+
+def test_invite_pin_in_use_counts_as_failed_attempt(make_client):
+    owner, _ = logged(make_client)
+    code = owner.post("/api/invites").json()["code"]
+    other = TestClient(owner.app)
+    for _ in range(5):
+        r = other.post(f"/api/invites/{code}/accept", json={"name": "Luca", "pin": PIN})
+        assert r.status_code == 422
+    # Dopo 5 rifiuti: blocco anche con un PIN libero e anche sul login.
+    assert other.post(f"/api/invites/{code}/accept", json={"name": "Luca", "pin": FRIEND_PIN}).status_code == 429
+    assert other.post("/api/login", json={"pin": PIN}).status_code == 429
+
+
+def test_invite_invalid_pin_format_is_not_a_failed_attempt(make_client):
+    owner, _ = logged(make_client)
+    code = owner.post("/api/invites").json()["code"]
+    other = TestClient(owner.app)
+    for _ in range(8):
+        r = other.post(f"/api/invites/{code}/accept", json={"name": "Luca", "pin": "12"})
+        assert r.status_code == 422
+    assert other.post(f"/api/invites/{code}/accept", json={"name": "Luca", "pin": FRIEND_PIN}).status_code == 200
