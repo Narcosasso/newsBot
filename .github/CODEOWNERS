@@ -1,0 +1,5 @@
+# Le modifiche a workflow, revisore, regole dell'ufficio e script di deploy richiedono l'approvazione del
+# proprietario (ruleset di main: «Require review from Code Owners»). Con l'evento pull_request una PR può
+# cambiare la versione del revisore che la controlla: questo è il blocco.
+/.github/ @Narcosasso
+/deploy/ @Narcosasso
