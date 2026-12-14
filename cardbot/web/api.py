@@ -19,6 +19,7 @@ from cardbot.alerts.tracking import CARDMARKET, PSA10, graded_specs, target_spec
 from cardbot.accounts import PIN_RE, display_name, is_owner, owner_wa_id, user_by_pin
 from cardbot.db import AppSession, CtImage, RecentView, Tracking, User, get_or_create_user, utcnow
 from cardbot.langs import LANGS
+from cardbot.session_expiry import SESSION_DAYS, is_expired
 from cardbot.recognition.quota import bump_user, user_usage
 from cardbot.recognition.vision import VisionError
 from cardbot.web.cards import card_detail, card_image, card_label, graded_detail
@@ -33,7 +34,6 @@ from cardbot.web.custom_images import add_custom_image_routes, apply_custom, cus
 from cardbot.web.search import image_url, search, summary
 
 COOKIE = "pv_session"
-SESSION_DAYS = 400               # i browser limitano i cookie a circa 400 giorni
 MAX_FAILURES, LOCK_SECONDS = 5, 15 * 60
 MAX_RECENT = 30
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -139,6 +139,10 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
         token = request.cookies.get(COOKIE)
         row = session.query(AppSession).filter_by(token_hash=_hash(token)).one_or_none() if token else None
         if row is None:
+            raise HTTPException(401, "Accesso richiesto")
+        if is_expired(row):
+            session.delete(row)
+            session.commit()
             raise HTTPException(401, "Accesso richiesto")
         if utcnow() - _aware(row.last_seen_at) > timedelta(hours=1):
             row.last_seen_at = utcnow()
