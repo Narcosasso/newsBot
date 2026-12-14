@@ -94,6 +94,60 @@ def test_logout_revokes_the_session(make_client):
     assert client.get("/api/me").status_code == 401
 
 
+def _age_session(sessions, created_days, seen_days):
+    from datetime import timedelta
+    from cardbot.db import utcnow
+    with sessions() as s:
+        row = s.query(AppSession).one()
+        row.created_at = utcnow() - timedelta(days=created_days)
+        row.last_seen_at = utcnow() - timedelta(days=seen_days)
+        s.commit()
+
+
+def test_session_idle_for_91_days_is_rejected_and_deleted(make_client):
+    client, sessions = logged(make_client)
+    _age_session(sessions, 91, 91)
+    assert client.get("/api/me").status_code == 401
+    with sessions() as s:
+        assert s.query(AppSession).count() == 0
+
+
+def test_session_older_than_400_days_is_rejected_even_if_used_yesterday(make_client):
+    client, sessions = logged(make_client)
+    _age_session(sessions, 401, 1)
+    assert client.get("/api/me").status_code == 401
+    with sessions() as s:
+        assert s.query(AppSession).count() == 0
+
+
+def test_session_used_89_days_ago_is_valid_and_refreshed(make_client):
+    from datetime import UTC, timedelta
+    from cardbot.db import utcnow
+    client, sessions = logged(make_client)
+    _age_session(sessions, 300, 89)
+    assert client.get("/api/me").status_code == 200
+    with sessions() as s:
+        seen = s.query(AppSession).one().last_seen_at
+    assert utcnow() - seen.replace(tzinfo=seen.tzinfo or UTC) < timedelta(minutes=5)
+
+
+def test_purge_deletes_only_expired_sessions(make_client):
+    from datetime import timedelta
+    from cardbot.db import utcnow
+    from cardbot.session_expiry import purge_expired_sessions
+    client, sessions = logged(make_client)
+    with sessions() as s:
+        uid = s.query(AppSession).one().user_id
+        now = utcnow()
+        for i, (c, seen) in enumerate([(200, 91), (401, 1), (200, 89), (10, 0)]):
+            s.add(AppSession(token_hash=f"h{i}", user_id=uid, created_at=now - timedelta(days=c),
+                             last_seen_at=now - timedelta(days=seen)))
+        s.commit()
+        assert purge_expired_sessions(s) == 2
+        assert sorted(r.token_hash for r in s.query(AppSession) if r.token_hash.startswith("h")) == ["h2", "h3"]
+        assert s.query(AppSession).count() == 3
+
+
 # --- ricerca ---------------------------------------------------------------------------------------------------
 
 def test_search_by_name(make_client):

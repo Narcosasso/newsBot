@@ -216,6 +216,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Elenco espansioni salvato per {warmed} cataloghi")
         except Exception as exc:  # non deve far fallire il job dei prezzi
             log.warning("Elenco espansioni non salvato: %s", exc)
+        try:
+            from cardbot.session_expiry import purge_expired_sessions
+            with sessions() as session:
+                print(f"Sessioni scadute cancellate: {purge_expired_sessions(session)}")
+        except Exception as exc:  # non deve far fallire il job dei prezzi
+            log.warning("Pulizia delle sessioni non riuscita: %s", exc)
     return 1 if report.sending and report.sending.failed else 0
 
 
