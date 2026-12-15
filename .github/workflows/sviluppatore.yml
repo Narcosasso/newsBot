@@ -120,9 +120,14 @@ jobs:
         with:
           node-version: "22"
       - name: Dipendenze
+        timeout-minutes: 20
         run: |
           pip install -q -e ".[dev]"
-          npm ci --prefix web --no-audit --no-fund
+          for n in 1 2 3; do   # npm ci a volte resta appeso (#32): 5 minuti a tentativo, 3 tentativi
+            timeout 300 npm ci --prefix web --no-audit --no-fund && break
+            echo "::warning::npm ci: tentativo $n di 3 fallito"
+            [ "$n" -lt 3 ] && sleep $((15 * n)) || exit 1
+          done
 
       - id: claude
         # v1.0.285 (20 novembre 2026), come il revisore. Per aggiornare: README, «Revisione automatica».

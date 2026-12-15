@@ -75,6 +75,17 @@ jobs:
           echo "sub: $SUB"
           echo "Subject del token GitHub: \`$SUB\`" >> "$GITHUB_STEP_SUMMARY"
 
+      # Senza GCP_READER_SA il login riesce lo stesso (identità diretta del job, senza ruoli) e poi ogni comando
+      # gcloud viene rifiutato: è successo dal 13 al 15/12 (#36). Meglio fermarsi subito con un messaggio chiaro.
+      - name: Configurazione dell'ambiente operazioni
+        env:
+          READER_SA: ${{ vars.GCP_READER_SA }}
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+        run: |
+          for v in PROJECT_ID READER_SA WIF_PROVIDER; do
+            [ -n "${!v}" ] || { echo "::error::Manca una variabile dell'ambiente operazioni ($v): vedi deploy/lettore.sh"; exit 1; }
+          done
+
       - uses: google-github-actions/auth@b7593ed2efd1c1617e1b0254da33b86225adb2a5   # v2.1.12
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -88,13 +99,21 @@ jobs:
           RAW="$RUNNER_TEMP/ops"; mkdir -p "$RAW" .operazioni; : > "$RAW/errori.txt"
           SINCE="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
           FILTER="timestamp>=\"$SINCE\" AND ((resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"cardbot\") OR (resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"cardbot-poll\")) AND (severity>=WARNING OR httpRequest.status>=500)"
-          gcloud logging read "$FILTER" --project "$PROJECT_ID" --limit 3000 --format json > "$RAW/logs.json" 2>/dev/null \
-            || echo "gcloud logging read" >> "$RAW/errori.txt"
-          gcloud run services describe cardbot --project "$PROJECT_ID" --region "$REGION" --format json \
-            > "$RAW/service.json" 2>/dev/null || echo "gcloud run services describe cardbot" >> "$RAW/errori.txt"
-          gcloud run jobs executions list --job cardbot-poll --project "$PROJECT_ID" --region "$REGION" --limit 30 \
-            --filter "metadata.creationTimestamp>=$SINCE" --format json > "$RAW/executions.json" 2>/dev/null \
-            || echo "gcloud run jobs executions list" >> "$RAW/errori.txt"
+          # Se un comando fallisce, in errori.txt va il nome e la prima riga ERROR di gcloud (max 200 caratteri):
+          # basta a capire il motivo (es. PERMISSION_DENIED) e passa dal ripulitore e dal filtro come il resto.
+          raccogli() {
+            local nome="$1" out="$2"; shift 2
+            "$@" > "$out" 2> "$RAW/stderr.txt" && return 0
+            echo "$nome: $(grep -m1 ERROR "$RAW/stderr.txt" | cut -c1-200)" >> "$RAW/errori.txt"
+          }
+          raccogli "gcloud logging read" "$RAW/logs.json" \
+            gcloud logging read "$FILTER" --project "$PROJECT_ID" --limit 3000 --format json
+          raccogli "gcloud run services describe cardbot" "$RAW/service.json" \
+            gcloud run services describe cardbot --project "$PROJECT_ID" --region "$REGION" --format json
+          raccogli "gcloud run jobs executions list" "$RAW/executions.json" \
+            gcloud run jobs executions list --job cardbot-poll --project "$PROJECT_ID" --region "$REGION" --limit 30 \
+              --filter "metadata.creationTimestamp>=$SINCE" --format json
+          rm -f "$RAW/stderr.txt"
           python3 deploy/operazioni.py "$RAW" .operazioni/riepilogo.md
           rm -rf "$RAW"
           wc -c .operazioni/riepilogo.md
