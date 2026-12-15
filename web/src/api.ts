@@ -256,6 +256,8 @@ export type Trade = {
   they_confirmed: boolean; created_at: string; updated_at: string; can_undo: boolean; needs_me?: boolean;
 };
 
+export type DeviceSession = { id: number; user_agent: string | null; created_at: string; last_seen_at: string;
+  current: boolean };
 export type ScanResult = {
   found: boolean;
   usage?: { used: number; limit: number } | null;
@@ -275,7 +277,7 @@ const memo = new Map<string, unknown>();
 let order: string[] = [];
 try { order = JSON.parse(localStorage.getItem(STORE + "#order") || "[]"); } catch { order = []; }
 
-const SKIP = /^\/api\/(search|scan|login|logout|push|invites)/;
+const SKIP = /^\/api\/(search|scan|login|logout|push|invites|sessions)/;
 
 function remember(path: string, data: unknown) {
   memo.set(path, data);
@@ -375,6 +377,9 @@ const makeApi = (req: Req) => ({
     req<{ item: CollectionItem }>(`/api/collection-items/${itemId}/target`, { method: "PATCH", ...json({ target_price: target }) }),
   login: (pin: string) => req<{ ok: boolean }>("/api/login", { method: "POST", ...json({ pin }) }),
   logout: () => req<{ ok: boolean }>("/api/logout", { method: "POST" }),
+  sessions: () => req<{ sessions: DeviceSession[] }>("/api/sessions"),
+  closeSession: (id: number) => req<{ ok: boolean }>(`/api/sessions/${id}`, { method: "DELETE" }),
+  logoutOthers: () => req<{ ok: boolean; closed: number }>("/api/sessions/logout-all?keep_current=true", { method: "POST" }),
   search: (q: string, lang: string) =>
     req<{ cards: CardSummary[] }>(`/api/search?q=${encodeURIComponent(q)}&lang=${lang}`),
   recent: () => req<{ cards: CardSummary[] }>("/api/recent"),

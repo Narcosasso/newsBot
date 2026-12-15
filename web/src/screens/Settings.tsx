@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { api, forgetAll, session } from "../api";
+import { api, forgetAll, session, type DeviceSession } from "../api";
 import { Icon } from "../ui";
 import { shareInvite } from "./Friends";
 import { setThemePref, themePref, type ThemePref } from "../theme";
@@ -17,6 +17,16 @@ function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(new ArrayBuffer(raw.length));
   for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
   return out;
+}
+
+/** User agent in breve: «Safari su iPhone». */
+export function shortAgent(ua: string | null): string {
+  if (!ua) return "Dispositivo sconosciuto";
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android"
+    : /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+  const br = /Edg\//.test(ua) ? "Edge" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /Chrome|CriOS/.test(ua) ? "Chrome"
+    : /Safari/.test(ua) ? "Safari" : "Browser";
+  return os ? `${br} su ${os}` : br;
 }
 
 /** Impostazioni: notifiche push dell'app e uscita. */
@@ -102,6 +112,24 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const [devices, setDevices] = useState<DeviceSession[] | null>(null);
+  const [devMsg, setDevMsg] = useState<string | null>(null);
+  const [confirmOthers, setConfirmOthers] = useState(false);
+  const loadDevices = () => api.sessions().then((r) => setDevices(r.sessions)).catch(() => setDevices([]));
+  useEffect(() => { loadDevices(); }, []);
+  const closeDevice = async (id: number) => {
+    try { await api.closeSession(id); setDevMsg("Dispositivo scollegato."); } catch (e) { setDevMsg((e as Error).message); }
+    loadDevices();
+  };
+  const logoutOthers = async () => {
+    setConfirmOthers(false);
+    try {
+      const { closed } = await api.logoutOthers();
+      setDevMsg(closed === 1 ? "Scollegato 1 altro dispositivo." : `Scollegati ${closed} altri dispositivi.`);
+    } catch (e) { setDevMsg((e as Error).message); }
+    loadDevices();
+  };
+
   const logout = async () => {
     await api.logout().catch(() => {});
     forgetAll();
@@ -155,6 +183,28 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
         </div>
         <button class="btn ghost" onClick={invite}><Icon name="users" size={18} /> Invita un amico</button>
         {nameMsg && <p class="small">{nameMsg}</p>}
+
+        <h3>Dispositivi</h3>
+        <p class="muted small">I dispositivi su cui hai effettuato l'accesso.</p>
+        {devices?.map((d) => (
+          <div class="row gap" key={d.id}>
+            <span class="small">
+              <b>{shortAgent(d.user_agent)}</b>{d.current && <> · <span class="pill gold">Questo dispositivo</span></>}
+              <br /><span class="muted">Ultimo accesso: {new Date(d.last_seen_at).toLocaleDateString("it-IT")}</span>
+            </span>
+            {!d.current && <button class="mini danger" onClick={() => closeDevice(d.id)}>Chiudi</button>}
+          </div>
+        ))}
+        {devices && devices.some((d) => !d.current) && (confirmOthers ? (
+          <div class="row gap">
+            <span class="small">Scollegare tutti gli altri dispositivi?</span>
+            <button class="mini danger" onClick={logoutOthers}>Sì, esci</button>
+            <button class="mini" onClick={() => setConfirmOthers(false)}>Annulla</button>
+          </div>
+        ) : (
+          <button class="btn ghost" onClick={() => setConfirmOthers(true)}>Esci da tutti gli altri dispositivi</button>
+        ))}
+        {devMsg && <p class="small">{devMsg}</p>}
 
         <h3>Account</h3>
         <button class="btn ghost" onClick={logout}><Icon name="logout" size={18} /> Esci da PokeVault</button>
