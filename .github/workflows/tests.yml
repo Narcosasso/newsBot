@@ -68,6 +68,7 @@ jobs:
   smoke:
     # Test smoke dell'interfaccia (Playwright) su telefono e desktop, contro l'app con catalogo finto.
     runs-on: ubuntu-latest
+    timeout-minutes: 30   # rete appesa o test bloccati: meglio fallire che occupare il runner per 6 ore
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -79,10 +80,24 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: pip install -e ".[dev]"
+      # npm ci e il download di Chromium a volte restano appesi o cadono per la rete (#32): ogni tentativo ha un
+      # limite di 5 minuti, poi si riprova (3 tentativi, attesa 15 s e 30 s). Un errore vero fallisce lo stesso.
+      - name: Dipendenze web (con tentativi)
+        working-directory: web
+        timeout-minutes: 20
+        run: |
+          riprova() {
+            for n in 1 2 3; do
+              timeout 300 "$@" && return 0
+              echo "::warning::Tentativo $n di 3 fallito: $*"
+              [ "$n" -lt 3 ] && sleep $((15 * n))
+            done
+            return 1
+          }
+          riprova npm ci --no-audit --no-fund
+          riprova npx playwright install --with-deps chromium
       - working-directory: web
         run: |
-          npm ci --no-audit --no-fund
-          npx playwright install --with-deps chromium
           npm run build
           E2E_PYTHON=python npm run test:e2e
       # Schermate delle pagine principali (chiaro/scuro, telefono/desktop) da scaricare dalla pagina della run:
