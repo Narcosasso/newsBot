@@ -179,6 +179,43 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
         response.delete_cookie(COOKIE, path="/")
         return {"ok": True}
 
+    # --- dispositivi (sessioni) -------------------------------------------------------------------------
+
+    def _current_row(request: Request, session: Session) -> AppSession | None:
+        token = request.cookies.get(COOKIE)
+        return session.query(AppSession).filter_by(token_hash=_hash(token)).one_or_none() if token else None
+
+    @router.get("/sessions")
+    def list_sessions(request: Request, user: User = Depends(current_user),
+                      session: Session = Depends(db)) -> dict[str, Any]:
+        mine = _current_row(request, session)
+        rows = session.query(AppSession).filter_by(user_id=user.id).order_by(AppSession.last_seen_at.desc()).all()
+        return {"sessions": [{"id": r.id, "user_agent": r.user_agent, "created_at": r.created_at.isoformat(),
+                              "last_seen_at": r.last_seen_at.isoformat(),
+                              "current": mine is not None and r.id == mine.id}
+                             for r in rows if not is_expired(r)]}
+
+    @router.post("/sessions/logout-all")
+    def logout_all(request: Request, keep_current: bool = False, user: User = Depends(current_user),
+                   session: Session = Depends(db)) -> dict[str, Any]:
+        q = session.query(AppSession).filter_by(user_id=user.id)
+        mine = _current_row(request, session)
+        if keep_current and mine is not None:
+            q = q.filter(AppSession.id != mine.id)
+        closed = q.delete(synchronize_session=False)
+        session.commit()
+        return {"ok": True, "closed": closed}
+
+    @router.delete("/sessions/{session_id}")
+    def close_session(session_id: int, user: User = Depends(current_user),
+                      session: Session = Depends(db)) -> dict[str, Any]:
+        row = session.get(AppSession, session_id)
+        if row is None or row.user_id != user.id:
+            raise HTTPException(404, "Sessione non trovata")
+        session.delete(row)
+        session.commit()
+        return {"ok": True}
+
     @router.get("/me")
     def me(user: User = Depends(current_user), c=Depends(container)) -> dict[str, Any]:
         return {"app": "PokeVault", "user_id": user.id, "name": display_name(user, c.settings),
