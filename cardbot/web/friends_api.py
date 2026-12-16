@@ -57,7 +57,7 @@ def _aware(dt):
 
 
 def add_friend_routes(router: APIRouter, current_user: Callable, db: Callable, container: Callable,
-                      start_session: Callable, guard: Any) -> None:
+                      start_session: Callable, guard: Any, invite_limit: Any) -> None:
 
     def names(session: Session, c, ids: set[int]) -> dict[int, str]:
         return {u.id: display_name(u, c.settings) for u in session.query(User).filter(User.id.in_(ids)).all()}
@@ -131,7 +131,9 @@ def add_friend_routes(router: APIRouter, current_user: Callable, db: Callable, c
         return inv
 
     @router.get("/invites/{code}")
-    def invite_info(code: str, session: Session = Depends(db), c=Depends(container)) -> dict[str, Any]:
+    def invite_info(code: str, request: Request, session: Session = Depends(db),
+                    c=Depends(container)) -> dict[str, Any]:
+        invite_limit.check(guard.client_ip(request))
         inv = open_invite(session, code)
         return {"inviter": display_name(session.get(User, inv.created_by), c.settings)}
 
@@ -139,6 +141,7 @@ def add_friend_routes(router: APIRouter, current_user: Callable, db: Callable, c
     def accept_invite(code: str, body: AcceptBody, request: Request, response: Response,
                       session: Session = Depends(db), c=Depends(container)) -> dict[str, Any]:
         ip = guard.client_ip(request)
+        invite_limit.check(ip)
         guard.check(ip)
         inv = open_invite(session, code)
         pin = body.pin.strip()

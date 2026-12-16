@@ -26,6 +26,7 @@ from cardbot.web.cards import card_detail, card_image, card_label, graded_detail
 from cardbot.prices.ct_prices import history as ct_history
 from cardbot.web.history import cardmarket_history
 from cardbot.web.browse import add_browse_routes, owned_by_card
+from cardbot.web.ratelimit import RateLimiter
 from cardbot.web.friends_api import add_friend_routes
 from cardbot.web.news_api import add_news_routes
 from cardbot.web.push_api import add_push_routes
@@ -115,6 +116,9 @@ class TrackBody(BaseModel):
 def build_api(get_container: Callable[[], Any]) -> APIRouter:
     router = APIRouter(prefix="/api")
     guard = LoginGuard()
+    scan_limit = RateLimiter(10, "Troppe scansioni in poco tempo: aspetta un minuto e riprova.")
+    search_limit = RateLimiter(60, "Troppe ricerche in poco tempo: aspetta un minuto e riprova.")
+    invite_limit = RateLimiter(10, "Troppe richieste: riprova tra qualche minuto.")
 
     def container() -> Any:
         return get_container()
@@ -228,6 +232,7 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
     @router.get("/search")
     async def do_search(q: str = "", lang: str = "all", user: User = Depends(current_user),
                         c=Depends(container)) -> dict[str, Any]:
+        search_limit.check(user.id)
         cards = await search(c.catalog, c.matcher, q[:100], lang)
         with c.sessions() as session:
             mine = owned_by_card(session, user)
@@ -287,6 +292,7 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
 
     @router.post("/scan")
     async def scan(request: Request, user: User = Depends(current_user), c=Depends(container)) -> dict[str, Any]:
+        scan_limit.check(user.id)
         image = await request.body()
         if not image or len(image) > MAX_IMAGE_BYTES:
             raise HTTPException(413, "Foto mancante o troppo grande")
@@ -384,7 +390,7 @@ def build_api(get_container: Callable[[], Any]) -> APIRouter:
     add_browse_routes(router, current_user, db, container)
     add_push_routes(router, current_user, db, container)
     add_news_routes(router, current_user, db)
-    add_friend_routes(router, current_user, db, container, start_session, guard)
+    add_friend_routes(router, current_user, db, container, start_session, guard, invite_limit)
     return router
 
 
