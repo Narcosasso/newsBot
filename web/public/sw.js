@@ -2,7 +2,7 @@
 // - pagina e file /assets/ (hanno l'impronta nel nome): dalla copia sul telefono; la pagina si aggiorna in
 //   sottofondo a ogni apertura, quindi una nuova versione dell'app si vede dall'apertura successiva
 // - /api e immagini esterne: mai in cache qui (le copie dei dati le gestisce l'app)
-const CACHE = "pokevault-v4";
+const CACHE = "pokevault-v5";
 const ASSET = /\/assets\/[^"' )]+/g;
 
 /** Scarica la pagina, salva lei e i file che usa, e toglie i file delle versioni vecchie. */
@@ -13,6 +13,7 @@ async function refreshShell() {
   const cache = await caches.open(CACHE);
   const assets = [...new Set(html.match(ASSET) || [])];
   await Promise.all(assets.map(async (a) => { if (!(await cache.match(a))) await cache.add(a); }));
+  await cache.add("/theme-init.js").catch(() => {});   // tema anche offline (script esterno, non più inline)
   await cache.put("/", resp.clone());
   for (const req of await cache.keys()) {
     const path = new URL(req.url).pathname;
@@ -39,7 +40,7 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) {
     return;
   }
-  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) {
+  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/") || url.pathname === "/theme-init.js") {
     event.respondWith(
       caches.match(event.request).then(
         (hit) =>
