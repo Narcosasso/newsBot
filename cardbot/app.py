@@ -34,6 +34,40 @@ log = logging.getLogger("cardbot")
 setup_logging()
 
 
+SECURITY_HEADERS: list[tuple[bytes, bytes]] = [(k.encode(), v.encode()) for k, v in [
+    ("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+     "img-src 'self' data: blob: https:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; "
+     "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"),
+    ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
+    ("X-Frame-Options", "DENY"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "strict-origin-when-cross-origin"),
+    ("Permissions-Policy", "camera=(self), microphone=(), geolocation=()"),
+    ("Cross-Origin-Opener-Policy", "same-origin"),
+]]
+
+
+class SecurityHeadersMiddleware:
+    """Aggiunge le intestazioni di sicurezza a ogni risposta, senza sovrascrivere quelle già messe dall'endpoint."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message) -> None:
+            if message["type"] == "http.response.start":
+                present = {k.lower() for k, _ in message.get("headers", [])}
+                message["headers"] = [*message.get("headers", []),
+                                      *(h for h in SECURITY_HEADERS if h[0].lower() not in present)]
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 @dataclass
 class Container:
     settings: Settings
@@ -86,6 +120,7 @@ async def process_event(c: Container, ev: InboundEvent) -> None:
 
 def create_app(container: Container | None = None) -> FastAPI:
     app = FastAPI(title="cardbot")
+    app.add_middleware(SecurityHeadersMiddleware)
     state: dict[str, Any] = {}
 
     def get() -> Container:
