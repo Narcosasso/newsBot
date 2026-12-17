@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -145,7 +146,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     async def verify(mode: str = Query("", alias="hub.mode"), token: str = Query("", alias="hub.verify_token"),
                      challenge: str = Query("", alias="hub.challenge")) -> Response:
         expected = get().settings.whatsapp_verify_token
-        if mode == "subscribe" and expected and token == expected:
+        if mode == "subscribe" and expected and hmac.compare_digest(token.encode(), expected.encode()):
             return Response(content=challenge, media_type="text/plain")
         raise HTTPException(status_code=403, detail="verify token errato")
 

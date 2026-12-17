@@ -42,14 +42,14 @@ async def test_send_and_drop_expired_subscriptions(sessions, monkeypatch):
     monkeypatch.setattr(push_mod, "webpush", fake_webpush)
     with sessions() as s:
         user, _ = get_or_create_user(s, "393330000000")
-        for ep in ("https://push.example/ok", "https://push.example/gone"):
+        for ep in ("https://fcm.googleapis.com/ok", "https://fcm.googleapis.com/gone"):
             s.add(PushSubscription(user_id=user.id, endpoint=ep, p256dh="k", auth="a", failures=0))
         s.commit()
         uid = user.id
     sent = await PushSender(sessions).send_to_user(uid, "PokeVault", "Prova")
     assert sent == 1 and len(calls) == 2
     with sessions() as s:
-        assert [x.endpoint for x in s.query(PushSubscription).all()] == ["https://push.example/ok"]
+        assert [x.endpoint for x in s.query(PushSubscription).all()] == ["https://fcm.googleapis.com/ok"]
 
 
 def test_push_api(make_client, monkeypatch):
@@ -78,3 +78,49 @@ def test_price_history_api(make_client):
     assert [p["price"] for p in pts] == [3.0, 3.1]
     pts = client.get("/api/price-history/5", params={"near": 11}).json()["points"]
     assert [p["price"] for p in pts] == [10.0, 11.0]
+
+
+@pytest.mark.parametrize("endpoint", [
+    "https://fcm.googleapis.com/fcm/send/abc",
+    "https://updates.push.services.mozilla.com/wpush/v2/abc",
+    "https://web.push.apple.com/abc",
+    "https://wns2-par02p.notify.windows.com/w/?token=abc",
+])
+def test_subscribe_accepts_browser_push_services(make_client, endpoint):
+    client, _ = logged(make_client)
+    assert client.post("/api/push/subscribe", json={**SUB, "endpoint": endpoint}).status_code == 200
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://fcm.googleapis.com/fcm/send/abc",
+    "https://esempio.it/abc",
+    "https://fcm.googleapis.com.esempio.it/abc",
+    "https://utente@esempio.it/abc",
+    "https://fcm.googleapis.com@esempio.it/abc",
+    "https://utente@fcm.googleapis.com/abc",
+    "https://fcm.googleapis.com:8443/abc",
+    "https://esempio.it/fcm.googleapis.com",
+    "https://notpush.apple.com.esempio.it/abc",
+    "https://evilpush.apple.com/abc",
+])
+def test_subscribe_rejects_other_hosts(make_client, endpoint):
+    client, sessions = logged(make_client)
+    r = client.post("/api/push/subscribe", json={**SUB, "endpoint": endpoint})
+    assert r.status_code == 422
+    with sessions() as s:
+        assert s.query(PushSubscription).count() == 0
+
+
+async def test_send_skips_and_drops_disallowed_hosts(sessions, monkeypatch):
+    calls = []
+    monkeypatch.setattr(push_mod, "webpush", lambda info, data, **kw: calls.append(info["endpoint"]) or Resp(201))
+    with sessions() as s:
+        user, _ = get_or_create_user(s, "393330000000")
+        for ep in ("http://192.168.0.1/x", "https://fcm.googleapis.com/ok"):
+            s.add(PushSubscription(user_id=user.id, endpoint=ep, p256dh="k", auth="a", failures=0))
+        s.commit()
+        uid = user.id
+    assert await PushSender(sessions).send_to_user(uid, "PokeVault", "Prova") == 1
+    assert calls == ["https://fcm.googleapis.com/ok"]
+    with sessions() as s:
+        assert [x.endpoint for x in s.query(PushSubscription).all()] == ["https://fcm.googleapis.com/ok"]

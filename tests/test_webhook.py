@@ -51,6 +51,10 @@ def test_verify_challenge(client):
     assert ok.status_code == 200 and ok.text == "42"
     bad = c.get("/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "nope", "hub.challenge": "42"})
     assert bad.status_code == 403
+    empty = c.get("/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "", "hub.challenge": "42"})
+    assert empty.status_code == 403
+    non_ascii = c.get("/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "è", "hub.challenge": "42"})
+    assert non_ascii.status_code == 403
 
 
 def test_rejects_bad_signature(client):
