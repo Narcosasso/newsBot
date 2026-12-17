@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
 from py_vapid import Vapid02, b64urlencode
@@ -22,6 +23,25 @@ from cardbot.db import JobState, PushSubscription, utcnow
 log = logging.getLogger(__name__)
 STATE_KEY = "vapid"
 DEFAULT_SUBJECT = "mailto:pokevault@example.com"
+
+
+ALLOWED_HOSTS = {"fcm.googleapis.com", "updates.push.services.mozilla.com"}
+ALLOWED_DOMAINS = ("push.apple.com", "notify.windows.com")   # anche i sottodomini
+
+
+def is_allowed_endpoint(endpoint: str) -> bool:
+    """Vero solo per https verso i servizi push dei browser (controllo sull'host analizzato)."""
+    try:
+        parts = urlsplit(endpoint)
+        port = parts.port
+    except ValueError:
+        return False
+    host = parts.hostname or ""
+    if parts.scheme != "https" or parts.username is not None or parts.password is not None:
+        return False
+    if port not in (None, 443) or "\\" in endpoint:
+        return False
+    return host in ALLOWED_HOSTS or any(host.endswith("." + d) for d in ALLOWED_DOMAINS)
 
 
 @dataclass
@@ -76,6 +96,9 @@ class PushSender:
         with self._sessions() as session:
             subs = session.query(PushSubscription).filter_by(user_id=user_id).all()
             for sub in subs:
+                if not is_allowed_endpoint(sub.endpoint):   # host non ammesso: nessuna richiesta, si elimina
+                    session.delete(sub)
+                    continue
                 info = {"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth}}
                 try:
                     await asyncio.to_thread(webpush, info, payload, vapid_private_key=vapid,

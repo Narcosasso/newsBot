@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from cardbot.db import PushSubscription, User
+from cardbot.push import is_allowed_endpoint
 
 
 class SubKeys(BaseModel):
@@ -40,7 +41,7 @@ def add_push_routes(router: APIRouter, current_user: Callable, db: Callable, con
     @router.post("/push/subscribe")
     def subscribe(body: SubBody, request: Request, user: User = Depends(current_user),
                   session: Session = Depends(db)) -> dict[str, Any]:
-        if not body.endpoint.startswith("https://"):
+        if not is_allowed_endpoint(body.endpoint):
             raise HTTPException(422, "Iscrizione non valida")
         sub = session.query(PushSubscription).filter_by(endpoint=body.endpoint).one_or_none()
         if sub is None:
