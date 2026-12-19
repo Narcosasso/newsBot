@@ -29,6 +29,7 @@ from cardbot.collections.service import (
 from cardbot.db import CollectionItem, JobState, Tracking, TrackingTarget, utcnow
 
 log = logging.getLogger("cardbot.poll")
+FAILURE_TITLE = "PokeVault · job dei prezzi fallito"
 STATE_KEY = "price_guide"
 GRADED_KEY = "graded_check"
 GRADED_INTERVAL = timedelta(hours=20)   # PSA 10 una volta al giorno anche con il job ogni 6 ore
@@ -166,10 +167,8 @@ def _data_day(data: PriceData):
 
 
 def main(argv: list[str] | None = None) -> int:
-    from cardbot.catalog.tcgdex import TCGdexCatalog
     from cardbot.config import get_settings
     from cardbot.db import make_engine, make_session_factory
-    from cardbot.prices.graded import GradedPrices
     from cardbot.push import PushSender
 
     parser = argparse.ArgumentParser(prog="cardbot.jobs.poll")
@@ -184,12 +183,38 @@ def main(argv: list[str] | None = None) -> int:
     from cardbot.prices import ct_images
     ct_images.index.bind(sessions)   # foto CardTrader salvate, nella catena delle foto
 
+    push = PushSender(sessions, s.vapid_subject, s.vapid_public_key, s.vapid_private_key)
+    try:
+        return _run(args, s, sessions, push)
+    except Exception as exc:
+        if not args.dry_run:
+            _notify_failure(sessions, push, exc)
+        raise
+
+
+def _notify_failure(sessions: sessionmaker[Session], push, exc: Exception) -> None:
+    """Push generica al proprietario: solo il nome della classe dell'eccezione, mai messaggio o dati."""
+    from cardbot.jobs.notify import owner_id
+    try:
+        uid = owner_id(sessions)
+        if uid is None:
+            log.warning("Job dei prezzi fallito: nessun proprietario a cui mandare la push")
+            return
+        asyncio.run(push.send_to_user(uid, FAILURE_TITLE, f"Errore: {type(exc).__name__}", url="/", tag="job"))
+    except Exception as push_exc:
+        log.warning("Push di errore del job non inviata (%s)", type(push_exc).__name__)
+
+
+def _run(args, s, sessions: sessionmaker[Session], push) -> int:
+    from cardbot.catalog.tcgdex import TCGdexCatalog
+    from cardbot.prices.graded import GradedPrices
+
     report = asyncio.run(run_poll(
         sessions, CardmarketPriceGuide(s.cardmarket_price_guide_url),
         fallback=TCGdexPrices(TCGdexCatalog(s.tcgdex_base_url, s.tcgdex_max_rps)),
         dry_run=args.dry_run, force=args.force,
         graded=GradedPrices(s.pokemonpricetracker_api_key) if s.pokemonpricetracker_api_key else None,
-        push=PushSender(sessions, s.vapid_subject, s.vapid_public_key, s.vapid_private_key),
+        push=push,
         graded_interval=GRADED_INTERVAL,
     ))
     print(report.summary())
