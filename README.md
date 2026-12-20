@@ -360,6 +360,13 @@ Solo prezzi, senza nessuna chiave (id TCGdex della carta):
 python -m cardbot.cli prices sv03.5-006 --variant holo --langs "ita, eng, jap"
 ```
 
+Carte senza foto nel catalogo TCGdex, per set e lingua (solo GET sull'API pubblica; `--lang` si ripete, predefinite
+`it`, `en`, `ja`):
+
+```bash
+python -m cardbot.cli image-report --lang it --lang en
+```
+
 Ricerca testuale come in chat, senza nessuna chiave (se il bot ti fa domande rispondi nel terminale):
 
 ```bash
