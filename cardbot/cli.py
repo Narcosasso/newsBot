@@ -100,6 +100,18 @@ async def prices(card_id: str, catalog_lang: str, variant: str, langs: str) -> i
     return 0
 
 
+async def image_report_cmd(langs: list[str]) -> int:
+    from cardbot.catalog.report import format_report, image_report
+
+    settings = get_settings()
+    catalog = TCGdexCatalog(settings.tcgdex_base_url, settings.tcgdex_max_rps)
+    try:
+        print(format_report(await image_report(catalog, langs)))
+    finally:
+        await catalog.aclose()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cardbot")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -113,11 +125,15 @@ def main(argv: list[str] | None = None) -> int:
     p_pr.add_argument("--catalog", default="en", help="catalogo TCGdex della carta (en, it, ja, …)")
     p_pr.add_argument("--variant", default="normal", choices=["normal", "holo", "reverse"])
     p_pr.add_argument("--langs", default="ita,eng,jap")
+    p_ir = sub.add_parser("image-report", help="carte senza foto nel catalogo TCGdex, per set e lingua")
+    p_ir.add_argument("--lang", action="append", help="lingua TCGdex (ripetibile; predefinite it, en, ja)")
     args = parser.parse_args(argv)
     if args.cmd == "simulate":
         return asyncio.run(simulate(args.image, args.langs))
     if args.cmd == "search":
         return asyncio.run(search(args.text))
+    if args.cmd == "image-report":
+        return asyncio.run(image_report_cmd(args.lang or ["it", "en", "ja"]))
     return asyncio.run(prices(args.card_id, args.catalog, args.variant, args.langs))
 
 
