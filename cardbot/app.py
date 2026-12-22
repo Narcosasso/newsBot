@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,45 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+class TimingMiddleware:
+    """Misura la durata di ogni richiesta: intestazione Server-Timing e, se lenta, una riga di log.
+
+    Nel log solo metodo, modello del percorso (es. /api/cards/{card_id}), stato e durata: mai id veri, query, utente."""
+
+    def __init__(self, app, threshold_ms=lambda: 1000) -> None:
+        self.app = app
+        self.threshold_ms = threshold_ms
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        start = time.perf_counter()
+        status = 500
+
+        async def send_timed(message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                dur = (time.perf_counter() - start) * 1000
+                message["headers"] = [*message.get("headers", []),
+                                      (b"server-timing", f"app;dur={dur:.1f}".encode())]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_timed)
+        finally:
+            dur = (time.perf_counter() - start) * 1000
+            template = getattr(scope.get("route"), "path", None) or "-"
+            if template not in ("/health", "/healthz"):
+                try:
+                    limit = self.threshold_ms()
+                except Exception:  # noqa: BLE001 - il log non deve mai rompere la richiesta
+                    limit = 1000
+                if dur > limit:
+                    log.warning("Richiesta lenta: %s %s -> %s in %.0f ms", scope.get("method", "-"), template, status, dur)
+
+
 @dataclass
 class Container:
     settings: Settings
@@ -122,6 +162,7 @@ async def process_event(c: Container, ev: InboundEvent) -> None:
 def create_app(container: Container | None = None) -> FastAPI:
     app = FastAPI(title="cardbot")
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(TimingMiddleware, threshold_ms=lambda: get().settings.slow_request_ms)
     state: dict[str, Any] = {}
 
     def get() -> Container:
