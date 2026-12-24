@@ -56,3 +56,32 @@ dipendenze nuove.
 Il CSS (34,70 kB, 7,79 kB gzip) è un file solo e bloccante per il disegno:
 dividerlo per schermata è un'ipotesi da valutare dopo gli interventi sul
 JavaScript.
+
+## Dopo l'intervento 1
+
+Terzo passo di #29 (#65): `CardDetail`, `Friends`, `Invite` e `News` sono caricate con `import()`
+dinamico, ciascuna in un blocco a parte, con un'attesa («Carico…») e, se il blocco non arriva,
+un messaggio con «Riprova» (`web/src/lazy.tsx`). Per non trascinare `News` e `Friends` nel blocco
+iniziale, le due funzioni che altre schermate usavano da quei file sono state spostate in
+`web/src/seen.ts` (novità già viste) e `web/src/invite.ts` (condivisione dell'invito).
+
+Misura con `npm --prefix web run build` (Vite 6.4.6, 32 moduli trasformati):
+
+| File | Prima | Prima, gzip | Dopo | Dopo, gzip |
+|---|---|---|---|---|
+| `index.js` (blocco iniziale) | 130,98 kB | 41,97 kB | 85,47 kB | 29,59 kB |
+| `CardDetail.js` (a richiesta) | — | — | 30,10 kB | 9,83 kB |
+| `Friends.js` (a richiesta) | — | — | 14,21 kB | 4,70 kB |
+| `News.js` (a richiesta) | — | — | 2,54 kB | 1,19 kB |
+| `Invite.js` (a richiesta) | — | — | 1,62 kB | 0,85 kB |
+| `index.css` | 34,70 kB | 7,79 kB | 34,70 kB | 7,79 kB |
+
+- Il JS gzip del blocco iniziale scende di 12,38 kB (−29,5%): da 41,97 a 29,59 kB.
+- Aprendo tutte e quattro le schermate si scaricano 46,16 kB gzip di JS, 4,19 kB in più
+  di prima (ogni blocco gzippa da solo e c'è il codice del caricamento): il guadagno è per
+  chi non le apre.
+
+Service worker (`web/public/sw.js`, cache `pokevault-v6`): oltre ai file citati in `index.html`
+mette in cache anche i blocchi citati dentro il JavaScript (`import("./Nome-impronta.js")`),
+così restano disponibili offline; quelli ancora in uso non vengono cancellati, quelli delle
+versioni vecchie sì.

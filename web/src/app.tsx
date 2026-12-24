@@ -1,17 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, AuthError, forgetAll, session } from "./api";
-import { CardDetailScreen } from "./screens/CardDetail";
+import { Lazy } from "./lazy";
 import { LoginScreen } from "./screens/Login";
 import { ScanScreen } from "./screens/Scan";
 import { SearchScreen } from "./screens/Search";
 import { PokedexScreen } from "./screens/Pokedex";
 import { SetsScreen } from "./screens/Sets";
-import { FriendsScreen } from "./screens/Friends";
-import { InviteScreen } from "./screens/Invite";
 import { CollectionScreen } from "./screens/Collection";
-import { NewsScreen } from "./screens/News";
 import { go } from "./nav";
 import { Icon } from "./ui";
+
+// Schermate secondarie: un blocco a parte ciascuna, scaricato alla prima apertura.
+const loadCardDetail = () => import("./screens/CardDetail").then((m) => m.CardDetailScreen);
+const loadFriends = () => import("./screens/Friends").then((m) => m.FriendsScreen);
+const loadInvite = () => import("./screens/Invite").then((m) => m.InviteScreen);
+const loadNews = () => import("./screens/News").then((m) => m.NewsScreen);
 
 export type Tab = "dex" | "sets" | "collection" | "friends" | "scan" | "search";
 
@@ -100,7 +103,7 @@ export function App() {
   isCardRef.current = isSheet;
 
   if (state === "loading") return <div class="splash"><Icon name="vault" size={64} /></div>;
-  if (head === "invite" && route[1]) return <InviteScreen code={route[1]} onDone={signedIn} />;
+  if (head === "invite" && route[1]) return <Lazy load={loadInvite} props={{ code: route[1], onDone: signedIn }} />;
   if (state === "login") return <LoginScreen onDone={signedIn} />;
 
   return (
@@ -111,10 +114,10 @@ export function App() {
         {tab === "collection" && <CollectionScreen />}
         {tab === "sets" && <SetsScreen route={head === "sets" ? route : ["sets"]} />}
         {tab === "dex" && <PokedexScreen />}
-        {tab === "friends" && <FriendsScreen route={head === "friends" ? route : ["friends"]} />}
+        {tab === "friends" && <Lazy load={loadFriends} props={{ route: head === "friends" ? route : ["friends"] }} />}
       </main>
-      {isNews && <NewsScreen onClose={() => go(lastPath)} />}
-      {isCard && <CardDetailScreen lang={route[1]} id={route.slice(2).join("/")} onClose={() => go(lastPath)} />}
+      {isNews && <Lazy load={loadNews} props={{ onClose: () => go(lastPath) }} />}
+      {isCard && <Lazy load={loadCardDetail} props={{ lang: route[1], id: route.slice(2).join("/"), onClose: () => go(lastPath) }} />}
       <nav class="tabbar" hidden={isSheet}>
         {TABS.map((t) => (
           <button class={`tab ${t.id === tab ? "active" : ""}`} onClick={() => go(t.id)} aria-label={t.label}>

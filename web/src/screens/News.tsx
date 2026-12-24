@@ -3,19 +3,8 @@ import { api, type NewsItem } from "../api";
 import { date, pct, price, trendClass } from "../format";
 import { openCard } from "../nav";
 import { Flags } from "../flags";
+import { markSeen } from "../seen";
 import { Icon, Spinner } from "../ui";
-
-const SEEN_KEY = "pv:news-seen";
-export const NEWS_SEEN = "pv:news-seen";
-
-/** Ultima volta che ho aperto Novità (per il pallino sulla campanella). */
-export function newsSeenAt(): string {
-  try { return localStorage.getItem(SEEN_KEY) ?? ""; } catch { return ""; }
-}
-function markSeen() {
-  try { localStorage.setItem(SEEN_KEY, new Date().toISOString()); } catch { /* niente memoria locale: pazienza */ }
-  window.dispatchEvent(new Event(NEWS_SEEN));
-}
 
 function dayLabel(iso: string): string {
   const d = new Date(iso), now = new Date();

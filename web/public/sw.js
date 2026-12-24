@@ -1,9 +1,26 @@
 // Service worker di PokeVault: l'app si apre all'istante, anche se il server si sta ancora svegliando.
-// - pagina e file /assets/ (hanno l'impronta nel nome): dalla copia sul telefono; la pagina si aggiorna in
+// - pagina e file /assets/ (hanno l'impronta nel nome), compresi i blocchi delle schermate caricate a richiesta
+//   (citati dentro il JavaScript, non in index.html): dalla copia sul telefono; la pagina si aggiorna in
 //   sottofondo a ogni apertura, quindi una nuova versione dell'app si vede dall'apertura successiva
 // - /api e immagini esterne: mai in cache qui (le copie dei dati le gestisce l'app)
-const CACHE = "pokevault-v5";
+const CACHE = "pokevault-v6";
 const ASSET = /\/assets\/[^"' )]+/g;
+const CHUNK = /["']\.\/([\w.-]+\.js)["']/g;   // import("./CardDetail-ab12cd34.js")
+
+/** Aggiunge ai file della pagina i blocchi JavaScript che quei file caricano a richiesta (anche a catena). */
+async function withChunks(cache, pageAssets) {
+  const all = [...pageAssets];
+  for (let i = 0; i < all.length; i++) {
+    if (!all[i].endsWith(".js")) continue;
+    const hit = await cache.match(all[i]);
+    if (!hit) continue;
+    for (const m of (await hit.text()).matchAll(CHUNK)) {
+      const path = "/assets/" + m[1];
+      if (!all.includes(path)) all.push(path);
+    }
+  }
+  return all;
+}
 
 /** Scarica la pagina, salva lei e i file che usa, e toglie i file delle versioni vecchie. */
 async function refreshShell() {
@@ -11,8 +28,13 @@ async function refreshShell() {
   if (!resp.ok) return resp;
   const html = await resp.clone().text();
   const cache = await caches.open(CACHE);
-  const assets = [...new Set(html.match(ASSET) || [])];
-  await Promise.all(assets.map(async (a) => { if (!(await cache.match(a))) await cache.add(a); }));
+  const pageAssets = [...new Set(html.match(ASSET) || [])];
+  const fetchMissing = (list) => Promise.all(list.map(async (a) => { if (!(await cache.match(a))) await cache.add(a); }));
+  await fetchMissing(pageAssets);
+  // Blocchi delle schermate a richiesta: restano disponibili offline e non vengono cancellati qui sotto.
+  // Se uno non si scarica, l'app funziona lo stesso (lo chiederà alla rete quando serve).
+  const assets = await withChunks(cache, pageAssets);
+  await fetchMissing(assets.filter((a) => !pageAssets.includes(a))).catch(() => {});
   await cache.add("/theme-init.js").catch(() => {});   // tema anche offline (script esterno, non più inline)
   await cache.put("/", resp.clone());
   for (const req of await cache.keys()) {

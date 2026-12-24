@@ -259,3 +259,36 @@ test("novità: avvisi di prezzo e lista desideri, anche se la notifica non è ar
   await expect(page).toHaveURL(/#\/collection$/);
   await expect(page.getByRole("button", { name: "Novità", exact: true })).toBeVisible();  // pallino spento
 });
+
+test("schermate secondarie: il blocco arriva solo quando serve (dettaglio carta e Amici)", async ({ page }) => {
+  const chunks: string[] = [];
+  page.on("request", (r) => {
+    const m = new URL(r.url()).pathname.match(/\/assets\/(CardDetail|Friends|News|Invite)-[^/]+\.js$/);
+    if (m) chunks.push(m[1]);
+  });
+  await signIn(page);
+  await page.goto("/#/collection");
+  await expect(page.locator(".grid .tile").first()).toBeVisible();
+  expect(chunks, "all'apertura non si scaricano le schermate secondarie").toEqual([]);
+
+  await page.locator(".grid .tile").first().click();
+  await expect(page.locator("h1.sheet-title")).toBeVisible();
+  expect(chunks).toContain("CardDetail");
+  await page.getByRole("button", { name: "Chiudi" }).click();
+
+  await page.getByRole("button", { name: "Amici" }).click();
+  await expect(page).toHaveURL(/#\/friends$/);
+  await expect(page.locator(".list-row").first()).toBeVisible();
+  expect(chunks).toContain("Friends");
+});
+
+test("schermate secondarie: se il blocco non arriva c'è «Riprova»", async ({ page }) => {
+  await signIn(page);
+  let blocked = true;
+  await page.route(/\/assets\/CardDetail-[^/]+\.js$/, (route) => (blocked ? route.abort() : route.continue()));
+  await page.goto("/#/card/en/sv03.5-199");
+  await expect(page.getByRole("button", { name: "Riprova" })).toBeVisible();
+  blocked = false;
+  await page.getByRole("button", { name: "Riprova" }).click();
+  await expect(page.locator("h1.sheet-title")).toHaveText("Charizard ex");
+});
