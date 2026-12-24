@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, forgetAll, session, type DeviceSession } from "../api";
 import { Icon } from "../ui";
-import { shareInvite } from "./Friends";
+import { shareInvite } from "../invite";
 import { setThemePref, themePref, type ThemePref } from "../theme";
 
 const THEMES: [ThemePref, string][] = [["auto", "Automatico"], ["light", "Chiaro"], ["dark", "Scuro"]];

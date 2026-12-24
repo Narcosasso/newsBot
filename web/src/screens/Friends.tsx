@@ -3,6 +3,7 @@ import { api, cached, type CollectionItem, type Friend, type FriendItem, type Tr
 import { date, plural, price } from "../format";
 import { go, openCard } from "../nav";
 import { Flag } from "../flags";
+import { shareInvite } from "../invite";
 import { CardImage, Header, Icon, Spinner } from "../ui";
 
 /** Quale copia: "PSA 10" per le gradate, altrimenti la condizione (NM, EX…). */
@@ -12,23 +13,6 @@ const STATUS: Record<Trade["status"], string> = {
   proposed: "In attesa di risposta", accepted: "Accettato: scambiatevi le carte", rejected: "Rifiutato",
   cancelled: "Annullato", countered: "Sostituito da una controproposta", completed: "Completato", undone: "Annullato dopo il completamento",
 };
-
-/** Condivide (o copia) il link di invito. */
-export async function shareInvite(): Promise<string> {
-  const inv = await api.createInvite();
-  const url = `${location.origin}${inv.path}`;
-  const text = "Ti invito su PokeVault: vediamo le nostre collezioni di carte Pokémon e facciamo scambi.";
-  try {
-    if (navigator.share) {
-      await navigator.share({ title: "PokeVault", text, url });
-      return "Invito pronto: valido 7 giorni, per una persona.";
-    }
-  } catch {
-    /* condivisione annullata: copio */
-  }
-  await navigator.clipboard.writeText(url).catch(() => {});
-  return `Link copiato: ${url}`;
-}
 
 export function FriendsScreen({ route }: { route: string[] }) {
   return route.length >= 2 ? <FriendView id={Number(route[1])} /> : <FriendsHome />;

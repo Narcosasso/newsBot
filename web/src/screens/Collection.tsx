@@ -7,7 +7,7 @@ import { CardImage, Header, Icon, RarityMark, SortBar, type SortOption, Spinner,
 import { ChecklistImport, ImportChooser } from "./ImportList";
 import { SettingsSheet } from "./Settings";
 import { TrackedList } from "./Tracked";
-import { NEWS_SEEN, newsSeenAt } from "./News";
+import { NEWS_SEEN, newsSeenAt } from "../seen";
 import { PriceChart } from "../chart";
 
 const SORTS: SortOption[] = [
